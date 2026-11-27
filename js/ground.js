@@ -1,0 +1,178 @@
+// 現場まわり（地面・敷鉄板・排水溝・洗浄機・仮囲い・門・道路・遠景）を並べる。
+// site：Blender で作った部品（models/site）。無ければ null で、箱の仮の形を並べる。
+
+import * as THREE from '../vendor/three.module.min.js';
+import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
+import { soilTexture, asphaltTexture, concreteTexture, labelPlane } from './textures.js';
+
+const DRAIN_Z = 2.3;             // 排水溝のふたの中心
+const BAY_X0 = -8.9;             // 敷鉄板の左端
+const PLATE_LONG = 3.048;        // 敷鉄板の長いほう（5×10フィート）
+const PLATE_SHORT = 1.524;
+const PLATE_TOP = 0.082;         // 敷鉄板の上面の高さ（泥の層・停止線はこのすぐ上）
+
+const lambert = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
+
+function box(w, h, d, material, x, y, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  m.position.set(x, y, z);
+  return m;
+}
+
+function flat(w, d, material, x, y, z) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), material);
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x, y, z);
+  return m;
+}
+
+// 部品を1つ取り出して置く（同じ部品を何度も置けるよう、複製する）
+function place(site, name, x, y, z, rotY = 0, scale = 1) {
+  const src = site.getObjectByName(name);
+  if (!src) return null;
+  const o = src.clone(true);
+  o.position.set(x, y, z);
+  o.rotation.set(0, rotY, 0);
+  o.scale.setScalar(scale);
+  return o;
+}
+
+// ダンプの近くにあって影を落とす部品。まとめずに、そのまま残す
+function near(object) {
+  if (object) object.userData.keep = true;
+  return object;
+}
+
+// 動かない部品を、同じ材質どうしで1つにまとめる。
+// 何百個もの部品を1個ずつ描くと携帯では重いので、描く回数を材質の数まで減らす
+function mergeStatic(group) {
+  group.updateMatrixWorld(true);
+  const out = new THREE.Group();
+  const buckets = new Map();
+  for (const child of [...group.children]) {
+    if (child.userData.keep) {
+      child.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      out.add(child);
+      continue;
+    }
+    child.traverse((o) => {
+      if (!o.isMesh) return;
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      const shape = Object.keys(geo.attributes).sort()
+        .map((k) => k + geo.attributes[k].itemSize + geo.attributes[k].array.constructor.name + (geo.attributes[k].normalized ? 'n' : ''))
+        .join(',') + (geo.index ? '|i' : '|n');
+      const key = o.material.uuid + '|' + shape;
+      if (!buckets.has(key)) buckets.set(key, { material: o.material, list: [] });
+      buckets.get(key).list.push(geo);
+    });
+  }
+  for (const { material, list } of buckets.values()) {
+    const geo = list.length === 1 ? list[0] : mergeGeometries(list, false);
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.receiveShadow = true;
+    out.add(mesh);
+  }
+  return out;
+}
+
+function addAll(group, items) {
+  for (const item of items) if (item) group.add(item);
+}
+
+// 地面・道路（部品の有無によらず共通）
+function buildTerrain(g) {
+  g.add(flat(460, 460, lambert(0xffffff, { map: soilTexture(110) }), 0, 0, -70)); // 遠くの建物の足もとまで地面を広げる
+  // 道路：出入口の先。両わきに歩道
+  g.add(flat(60, 14, lambert(0xffffff, { map: asphaltTexture(20, 5) }), 39.6, 0.012, 0));
+  const sidewalk = lambert(0xffffff, { map: concreteTexture(24, 1) });
+  g.add(flat(60, 3, sidewalk, 39.6, 0.014, 8.5), flat(60, 3, sidewalk, 39.6, 0.014, -8.5));
+  const white = new THREE.MeshBasicMaterial({ color: 0xe9e9e4 });
+  for (let x = 11.5; x < 68; x += 5) g.add(flat(2.6, 0.15, white, x, 0.016, -3.4));
+  g.add(flat(60, 0.14, white, 39.6, 0.016, 6.6), flat(60, 0.14, white, 39.6, 0.016, -6.6));
+}
+
+function buildFromModels(g, site) {
+  buildTerrain(g);
+
+  // 敷鉄板：長いほうを横にして、横6枚×奥行き3枚
+  g.add(box(18.6, 0.06, 4.7, lambert(0x4a4640), BAY_X0 + 9.15, 0.03, -0.23)); // 下の砕石
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 6; col++) {
+      const x = BAY_X0 + PLATE_LONG / 2 + col * PLATE_LONG;
+      const z = -2.52 + PLATE_SHORT / 2 + row * PLATE_SHORT;
+      // 1枚ごとに向きを変えて、同じ模様が並んで見えないようにする
+      g.add(place(site, 'SteelPlate', x, PLATE_TOP - 0.022, z, (row + col) % 2 ? Math.PI / 2 : -Math.PI / 2));
+    }
+  }
+  // 排水溝：ふたを並べ、その下は暗く。手前にコンクリートのふち
+  g.add(flat(18.6, 0.56, new THREE.MeshBasicMaterial({ color: 0x15181b }), BAY_X0 + 9.15, 0.02, DRAIN_Z));
+  for (let i = 0; i < 18; i++) g.add(place(site, 'Grate', BAY_X0 + 0.5 + i * 1.0 + 0.15, PLATE_TOP - 0.03, DRAIN_Z));
+  g.add(box(18.6, 0.09, 0.7, lambert(0xffffff, { map: concreteTexture(10, 1) }), BAY_X0 + 9.15, 0.045, DRAIN_Z + 0.63));
+
+  // 高圧洗浄機と水タンク
+  addAll(g, [near(place(site, 'Washer', -7.6, 0, 3.9, 0.25)), near(place(site, 'WaterTank', -9.0, 0, 3.8))]);
+
+  // 仮囲い：奥と、道路との境
+  for (let x = -27; x <= 7; x += 2) g.add(place(site, 'FencePanel', x, 0, -6.6));
+  for (let z = -7.6; z >= -25.6; z -= 2) g.add(place(site, 'FencePanel', 9.7, 0, z, -Math.PI / 2));
+
+  // 車両出入口：門柱2本と看板
+  // 門柱：手前の柱は誘導員を隠さない位置に。蝶番が向かい合うよう、手前は180度回す
+  addAll(g, [near(place(site, 'GatePost', 9.7, 0, -6.3)), near(place(site, 'GatePost', 9.7, 0, 7.3, Math.PI))]);
+  const gateBoard = place(site, 'SignBoard', 7.6, 2.75, -6.48);
+  if (gateBoard) {
+    g.add(gateBoard);
+    const text = labelPlane('車両出入口', { width: 1.3, height: 0.36 });
+    text.position.set(7.6, 2.75, -6.45);
+    g.add(text);
+  }
+  // 「タイヤ洗浄場」の看板
+  addAll(g, [place(site, 'SignPost', -8.2, 0, -4.4), place(site, 'SignBoard', -8.2, 3.3, -4.32)]);
+  const bayText = labelPlane('タイヤ洗浄場', { width: 1.3, height: 0.36, bg: '#14254a', fg: '#ffffff' });
+  bayText.position.set(-8.2, 3.3, -4.29);
+  g.add(bayText);
+
+  // カラーコーンとバー（道路ぎわ）
+  addAll(g, [
+    place(site, 'Cone', 11.6, 0, 6.0), place(site, 'Cone', 13.6, 0, 6.0), place(site, 'ConeBar', 12.6, 0, 6.0),
+    place(site, 'Cone', 15.6, 0, 6.0), place(site, 'ConeBar', 14.6, 0, 6.0),
+    near(place(site, 'Cone', 8.6, 0, 4.6)), near(place(site, 'Cone', -10.4, 0, 3.2)),
+  ]);
+  // 歩道のふち石
+  for (let x = 10.6; x < 68; x += 2) addAll(g, [place(site, 'Curb', x, 0, 7.0), place(site, 'Curb', x, 0, -7.0)]);
+
+  // 盛土と遠景
+  addAll(g, [
+    place(site, 'SoilMound', -16.5, 0, -1.6, 0.3),
+    place(site, 'BuildingA', -40, 0, -105, 0.1), place(site, 'BuildingB', 6, 0, -92, -0.06), place(site, 'BuildingC', 46, 0, -70, 0.12),
+    place(site, 'BuildingB', -84, 0, -112, 0.25), place(site, 'BuildingA', 80, 0, -125, -0.15),
+    place(site, 'TowerCrane', -14, 0, -135, 0.6),
+  ]);
+}
+
+// 部品が読めなかったときの、箱だけの仮の形
+function buildFallback(g, makeLabel) {
+  buildTerrain(g);
+  const mound = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), lambert(0x80603a));
+  mound.scale.set(1.5, 0.6, 1.2); mound.position.set(-14, 0, -5); g.add(mound);
+  g.add(box(18.5, 0.08, 4.6, lambert(0x8d949c), 0.25, 0.04, -0.23));
+  for (let x = -8.6; x <= 9.2; x += 1.52) g.add(box(0.03, 0.085, 4.6, lambert(0x767c84), x, 0.04, -0.23));
+  g.add(box(18.5, 0.09, 0.5, lambert(0x3c4046), 0.25, 0.04, DRAIN_Z));
+  for (let x = -8.8; x <= 9.3; x += 0.3) g.add(box(0.05, 0.095, 0.5, lambert(0x9aa1a9), x, 0.04, DRAIN_Z));
+  const bayLabel = makeLabel('タイヤ洗浄場'); bayLabel.position.set(-3.5, 3.9, -3.4); g.add(bayLabel);
+  g.add(box(0.08, 3.6, 0.08, lambert(0x555b63), -3.5, 1.8, -3.4));
+  g.add(box(1.0, 0.7, 0.7, lambert(0x1f4f8f), -7.6, 0.55, 3.4), box(0.5, 0.25, 0.5, lambert(0xdfe5ec), -7.6, 1.02, 3.4));
+  for (let i = 0; i < 6; i++) g.add(box(0.22, 0.6, 0.22, lambert(i % 2 ? 0x222222 : 0xf6c21c), 9.5, 0.3 + i * 0.6, -3.6));
+  const gateLabel = makeLabel('車両出入口', { bg: '#ffffff', fg: '#14254a', height: 0.45 });
+  gateLabel.position.set(9.5, 4.1, -3.6); g.add(gateLabel);
+  const far = [[-16, 5, 3], [-9, 8, 4], [-2, 4, 5], [6, 7, 3.5], [14, 5, 4], [21, 9, 4], [28, 6, 5]];
+  for (const [x, h, w] of far) g.add(box(w, h, 3, lambert(0xb9cbdb), x, h / 2, -26));
+}
+
+export function buildGround(site, makeLabel) {
+  const g = new THREE.Group();
+  if (!site) { buildFallback(g, makeLabel); return g; }
+  buildFromModels(g, site);
+  return mergeStatic(g);
+}
