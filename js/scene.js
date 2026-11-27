@@ -88,18 +88,44 @@ export function createScene(canvas, assets) {
   player.root.position.copy(SIGNAL_POS);
   guard.root.position.copy(GUARD_POS);
 
-  // 水（ガンから指の位置へ）
-  const jet = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.035, 0.012, 1, 6),
-    new THREE.MeshBasicMaterial({ color: 0xdff3ff, transparent: true, opacity: 0.85 }));
-  jet.visible = false;
+  // ガン（指を置いた所に出す）。握り→黒い管→切り替えの握り→黄色い管→赤いノズル。長さ 0.62m、先は +Y
+  const gun = new THREE.Group();
+  {
+    const part = (geo, color, x, y, z, rx = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+      m.position.set(x, y, z); m.rotation.set(rx, 0, rz);
+      gun.add(m);
+      return m;
+    };
+    const black = 0x1b1c1f;
+    part(new THREE.BoxGeometry(0.045, 0.14, 0.05), black, 0, 0.05, 0);                 // 本体
+    part(new THREE.BoxGeometry(0.04, 0.12, 0.045), black, 0, -0.03, -0.045, 0.45);     // 握り
+    part(new THREE.BoxGeometry(0.012, 0.1, 0.012), black, 0, 0.02, -0.075, 0.2);       // 引き金のガード
+    part(new THREE.CylinderGeometry(0.013, 0.013, 0.26, 8), black, 0, 0.25, 0);        // 黒い管
+    part(new THREE.CylinderGeometry(0.021, 0.021, 0.05, 10), 0xb8923a, 0, 0.385, 0);   // 継ぎ手（真ちゅう色）
+    part(new THREE.CylinderGeometry(0.017, 0.017, 0.12, 8), black, 0, 0.385, -0.075, Math.PI / 2); // 切り替えの握り
+    part(new THREE.CylinderGeometry(0.013, 0.013, 0.13, 8), 0xf2c21a, 0, 0.475, 0);    // 黄色い管
+    part(new THREE.CylinderGeometry(0.03, 0.036, 0.085, 12), 0xd4232a, 0, 0.578, 0);   // 赤いノズル
+  }
+  const GUN_LENGTH = 0.62;
+  gun.visible = false;
+
+  // 水：ノズルから当たる所へ広がる円すい。直射は細く濃く、拡散は広く薄い
+  const cone = new THREE.Mesh(
+    new THREE.CylinderGeometry(1, 0.02, 1, 18, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xe8f6ff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false }));
+  cone.visible = false;
+  const core = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.02, 0.012, 1, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+  core.visible = false;
   const splash = new THREE.Group();
-  for (let i = 0; i < 8; i++) {
-    splash.add(new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 4),
-      new THREE.MeshBasicMaterial({ color: 0xeef9ff, transparent: true, opacity: 0.9 })));
+  for (let i = 0; i < 12; i++) {
+    splash.add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 4),
+      new THREE.MeshBasicMaterial({ color: 0xeef9ff, transparent: true, opacity: 0.85 })));
   }
   splash.visible = false;
-  scene.add(jet, splash);
+  scene.add(gun, cone, core, splash);
 
   let truckX = -14;
   let clock = 0;
@@ -112,10 +138,10 @@ export function createScene(canvas, assets) {
   let floorOffsetX = 0;
   function floorView() {
     const cx = floorOffsetX + (FLOOR.x0 + FLOOR.x1) / 2;
-    return { pos: new THREE.Vector3(cx, 4.7, FLOOR.z0 - 4.9), look: new THREE.Vector3(cx, 0, 0.1) };
+    return { pos: new THREE.Vector3(cx, 5.0, FLOOR.z0 - 5.6), look: new THREE.Vector3(cx, 0, -1.4) };
   }
   function washView() {
-    return { pos: new THREE.Vector3(truckX + 0.15, 1.15, 5.9), look: new THREE.Vector3(truckX + 0.15, 0.8, WHEEL_FACE_Z) };
+    return { pos: new THREE.Vector3(truckX - 0.6, 1.05, 6.4), look: new THREE.Vector3(truckX - 0.6, 0.6, WHEEL_FACE_Z) };
   }
   function wheelView(axleX) {
     return { pos: new THREE.Vector3(truckX + axleX, 0.9, 3.7), look: new THREE.Vector3(truckX + axleX, 0.55, WHEEL_FACE_Z) };
@@ -131,7 +157,10 @@ export function createScene(canvas, assets) {
   const moving = { active: false, from: new THREE.Vector3(), to: new THREE.Vector3(), t: 0, resolve: null };
   const poses = { player: 'idle', driver: 'idle', guard: 'idle' };
   const armNow = { player: ARM.idle, guard: ARM.idle, driver: 0 };
-  const sprayState = { on: false, target: new THREE.Vector3() };
+  const sprayState = { on: false, target: new THREE.Vector3(), grip: new THREE.Vector3(), tip: new THREE.Vector3(), radius: 0.1 };
+  const gunBasis = new THREE.Matrix4();
+  const UP = new THREE.Vector3(0, 1, 0);
+  const tmpDir = new THREE.Vector3(); const tmpTip = new THREE.Vector3(); const tmpPoint = new THREE.Vector3();
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const mudList = [...mudMeshes.values()];
@@ -144,6 +173,16 @@ export function createScene(canvas, assets) {
     pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
+  }
+
+  // いま raycaster に入っている線の上で、いちばん手前の「見えている泥」の区画
+  function zoneOnRay() {
+    for (const h of raycaster.intersectObjects(mudList, true)) {
+      let o = h.object;
+      while (o && !o.userData.zoneId) o = o.parent;
+      if (o && o.visible) return o.userData.zoneId;
+    }
+    return null;
   }
 
   const api = {
@@ -265,23 +304,45 @@ export function createScene(canvas, assets) {
 
     pickMud(clientX, clientY) {
       setPointer(clientX, clientY);
-      const hit = raycaster.intersectObjects(mudList, true).find((h) => {
-        let o = h.object;
-        while (o && !o.userData.zoneId) o = o.parent;
-        return o && o.visible;
-      });
-      if (!hit) return null;
-      let o = hit.object;
-      while (o && !o.userData.zoneId) o = o.parent;
-      return o.userData.zoneId;
+      return zoneOnRay();
     },
 
-    sprayAt(clientX, clientY, on) {
-      sprayState.on = on;
-      if (!on) return;
+    // 水の当たる所（画面の位置）を中心に、半径 radius（m）の中にある泥の区画を集める
+    pickMudAround(clientX, clientY, radius) {
       setPointer(clientX, clientY);
-      raycaster.ray.intersectPlane(cam.mode === 'floor' ? floorPlane : facePlane, sprayState.target);
+      const ids = new Set();
+      const centre = new THREE.Vector3();
+      if (!raycaster.ray.intersectPlane(facePlane, centre)) return ids;
+      const first = zoneOnRay();
+      if (first) ids.add(first);
+      const origin = camera.position;
+      const rings = radius < 0.1 ? [[radius, 4]] : [[radius * 0.5, 6], [radius, 10]];
+      for (const [r, n] of rings) {
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          tmpPoint.set(centre.x + Math.cos(a) * r, centre.y + Math.sin(a) * r, centre.z);
+          raycaster.set(origin, tmpDir.copy(tmpPoint).sub(origin).normalize());
+          const id = zoneOnRay();
+          if (id) ids.add(id);
+        }
+      }
+      return ids;
     },
+
+    // ガンを指の位置（finger）に出し、水の当たる所（aim）へ向ける。radius は当たる範囲の半径（m）。
+    // ガンは目の前（1.2〜1.4m）に置く。握りが指の位置、ノズルは指から当たる所へ4分の3進んだ所
+    aimGun(fingerX, fingerY, aimX, aimY, radius) {
+      const floorMode = cam.mode === 'floor';
+      setPointer(aimX, aimY);
+      const hit = raycaster.ray.intersectPlane(floorMode ? floorPlane : facePlane, sprayState.target);
+      setPointer(fingerX, fingerY);
+      sprayState.grip.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, 1.2);
+      setPointer(fingerX + (aimX - fingerX) * 0.75, fingerY + (aimY - fingerY) * 0.75);
+      sprayState.tip.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, 1.42);
+      sprayState.on = !!hit;
+      sprayState.radius = radius;
+    },
+    stopGun() { sprayState.on = false; },
 
     update(dt) {
       clock += dt;
@@ -324,20 +385,41 @@ export function createScene(canvas, assets) {
       camera.position.copy(cam.look).add(cam.pos.clone().sub(cam.look).multiplyScalar(f));
       camera.lookAt(cam.look);
 
-      // 水
-      jet.visible = splash.visible = sprayState.on;
+      // ガンと水
+      gun.visible = cone.visible = core.visible = splash.visible = sprayState.on;
       if (sprayState.on) {
-        const from = new THREE.Vector3(0.12, -0.42, -1.2).applyMatrix4(camera.matrixWorld); // 画面の下中央あたり
         const to = sprayState.target;
-        const len = from.distanceTo(to);
-        jet.position.copy(from).add(to).multiplyScalar(0.5);
-        jet.scale.set(1, len, 1);
-        jet.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), to.clone().sub(from).normalize());
+        // ガン：握り（指の位置）からノズルへ。握りや切り替えの取っ手が横に見える向きにそろえる
+        tmpDir.copy(sprayState.tip).sub(sprayState.grip);
+        const gunLen = tmpDir.length();
+        tmpDir.normalize();
+        tmpPoint.copy(camera.position).sub(sprayState.grip).normalize();        // 見る人のほう
+        const side = tmpTip.crossVectors(tmpPoint, tmpDir).normalize();         // 画面の中での横
+        const front = tmpPoint.crossVectors(tmpDir, side).normalize();
+        gun.quaternion.setFromRotationMatrix(gunBasis.makeBasis(front, tmpDir, side));
+        gun.position.copy(sprayState.grip);
+        const s = gunLen / GUN_LENGTH;
+        gun.scale.set(s * 1.6, s, s * 1.6);                                     // 細いと見えないので、太さだけ少し強調する
+        // 水：ノズルの先（細い側）から、当たる所（広い側）へ広がる円すい
+        tmpDir.copy(to).sub(sprayState.tip);
+        const len = Math.max(0.05, tmpDir.length());
+        tmpDir.normalize();
+        const r = sprayState.radius;
+        cone.position.copy(sprayState.tip).add(to).multiplyScalar(0.5);
+        cone.scale.set(r, len, r);
+        cone.quaternion.setFromUnitVectors(UP, tmpDir);
+        cone.material.opacity = 0.16 + 0.3 * Math.max(0, 1 - r / 0.6) + 0.04 * Math.sin(clock * 30);
+        core.position.copy(cone.position);
+        core.scale.set(1, len, 1);
+        core.quaternion.copy(cone.quaternion);
+        core.material.opacity = Math.max(0, 0.95 - r * 1.6);
         splash.position.copy(to);
+        const floorMode = cam.mode === 'floor';
         splash.children.forEach((s, i) => {
-          const a = clock * 9 + i * 0.8;
-          const r = 0.08 + ((clock * 2.3 + i * 0.37) % 1) * 0.22;
-          s.position.set(Math.cos(a) * r, Math.sin(a) * r, 0.05);
+          const a = clock * 9 + i * 0.55;
+          const d = r * (0.3 + ((clock * 2.3 + i * 0.37) % 1) * 0.8);
+          if (floorMode) s.position.set(Math.cos(a) * d, 0.05 + 0.1 * Math.abs(Math.sin(a * 3)), Math.sin(a) * d);
+          else s.position.set(Math.cos(a) * d, Math.sin(a) * d, 0.05);
         });
       }
     },

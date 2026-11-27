@@ -54,15 +54,27 @@ async function boot() {
   const ui = createUI(uiRoot, (event) => act(event), { screenPos: (who) => scene.screenPos(who) });
   const floor = createFloor();
   const spray = createSpray(canvas, { scene });
+  let stainSec = 0;            // 拡散で薄く残った所に水をかけ続けている秒数
+  let stainTold = 0;           // 「拡散では薄く残ります」を最後に出してからの秒数
   const wheelTarget = {
-    pick: (x, y) => scene.pickMud(x, y),
-    spray: (id, dt) => mud.spray(id, dt),
-    changed: () => {}, // 下の区画も変わるので、表示は毎コマまとめて直す（consumeChanged）
+    aim: [0.26, -0.07],        // ガンは横向き：握りが左、水は右のタイヤへ（少し上向き）
+    radius: (nozzle) => nozzle.tireRadius,
+    apply(aimX, aimY, dt, nozzle) {
+      let stuck = false;
+      for (const id of scene.pickMudAround(aimX, aimY, nozzle.tireRadius)) {
+        const before = mud.zones.find((z) => z.id === id).amount;
+        // 水が弱くて、これ以上落ちない（薄く残っている）所に当たっているか
+        if (!mud.spray(id, dt, nozzle.pressure) && before > 0 && mud.isReachable(id)) stuck = true;
+      }
+      stainSec = stuck ? stainSec + dt : 0;
+    },
   };
   const floorTarget = {
-    point: (x, y, dt) => {
-      const p = scene.floorPoint(x, y);
-      if (p) floor.sprayAt(p.x, p.z, dt);
+    aim: [0, -0.27],           // ガンは前向き：排水溝（画面の奥）へまっすぐ構える（横へ振ると手前の角に届かない）
+    radius: (nozzle) => nozzle.floorReach + 0.19,
+    apply(aimX, aimY, dt, nozzle) {
+      const p = scene.floorPoint(aimX, aimY);
+      if (p) floor.sprayAt(p.x, p.z, dt, { reach: nozzle.floorReach, push: nozzle.floorPush });
     },
   };
   let floorDone = false;       // ⑥で床の泥を流し終えたか
@@ -97,6 +109,8 @@ async function boot() {
     ui.setButtons(list);
     spray.use(s === 's6_floor' ? floorTarget : wheelTarget);
     spray.enable(!busy && WASH_STATES.includes(s));
+    ui.setNozzle({ visible: WASH_STATES.includes(s), level: spray.level });
+    ui.setBarTop(WASH_STATES.includes(s));
     const showLine = ['s3_away', 's3_moving', 's3_short'].includes(s);
     scene.setStopLine(showLine ? bayStopX + BUMPER_AHEAD + STOP_LINE_ADVANCE : null);
   }
@@ -128,7 +142,10 @@ async function boot() {
       case 'player:toWheel':
         await scene.movePlayer('wheel');
         scene.setCamera('wash');
-        if (flow.state === 's2_wash') ui.info(INFO.washTopDown, 7000);
+        if (flow.state === 's2_wash') {
+          ui.info(INFO.washTopDown, 7000);
+          setTimeout(() => { if (flow.state === 's2_wash') ui.info(INFO.nozzleTire, 8000); }, 7500);
+        }
         break;
       case 'player:toSignal':
         scene.setCamera('wide');
@@ -181,6 +198,13 @@ async function boot() {
 
   // ボタンからの操作
   function act(event) {
+    // ガンの切り替えは、進行とは別。いつでも受ける
+    if (event.startsWith('nozzle:')) {
+      spray.setLevel(Number(event.slice(7)));
+      ui.setNozzle({ visible: WASH_STATES.includes(flow.state), level: spray.level });
+      idleSec = 0;
+      return;
+    }
     if (busy || ui.modalOpen) return;
     idleSec = 0;
     if (event === 'start') ui.hideIntro();
@@ -255,6 +279,9 @@ async function boot() {
         setTimeout(() => dispatch('floor:clean'), 1300);
       }
       spray.update(dt);
+      // 拡散で薄く残った所に1秒かけ続けたら、直射に近づけるよう案内する（8秒に1回まで）
+      stainTold += dt;
+      if (stainSec > 1 && stainTold > 8) { stainTold = 0; ui.info(INFO.nozzleStain, 5000); }
       scene.setTruck({ x: truck.x, wheelDeg: truck.wheelDeg, sideBrake: truck.sideBrake });
       ui.setSideBrake(truck.sideBrake && flow.state !== 'intro' && flow.state !== 'result');
 

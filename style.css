@@ -45,3 +45,14 @@ body { font-family: var(--font); color: var(--white); -webkit-user-select: none;
   .pass { font-size: 36px; }
   .card ul { font-size: 14px; line-height: 1.5; margin-bottom: 10px; }
 }
+
+/* ---- ガンの切り替え（直射〜拡散）---- */
+.nozzle { position: absolute; left: calc(6px + env(safe-area-inset-left)); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 5px; background: rgba(20, 37, 74, 0.82); border-radius: 6px; pointer-events: auto !important; }
+.nozzle[hidden] { display: none; }
+.nozzle-label { color: #fff; font-size: 12px; font-weight: bold; line-height: 1.2; }
+.nozzle-btn { width: 46px; height: 38px; border-radius: 5px; border: 2px solid #fff; background: var(--navy); display: flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; padding: 0; }
+.nozzle-btn.is-on { background: var(--yellow); border-color: var(--yellow); }
+.nozzle-shape { display: block; height: 18px; background: #dff3ff; border-radius: 2px; }
+.nozzle-btn.is-on .nozzle-shape { background: #14254a; }
+@media (max-height: 340px) { .nozzle-btn { height: 32px; } .nozzle-label { font-size: 11px; } }
+.bar.is-top { top: calc(48px + env(safe-area-inset-top)); bottom: auto; justify-content: flex-end; align-items: flex-start; padding-bottom: 0; }

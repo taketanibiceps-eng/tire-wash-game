@@ -8,6 +8,8 @@ const SECTORS = 12;            // 外まわりの等分（1区画30度）
 const WASH = 8;                // 落ちる速さ（1秒あたり）。泥1つぶんが約0.45秒で落ちる
 const TRACE = 0.03;            // これより薄く残った泥は、落ち切ったことにする
 const RUNOFF_BELOW = 0.25;     // 薄くなった泥水は下の区画に付かず、そのまま床へ落ちる
+const STUBBORN_PRESSURE = 0.6; // これより弱い水（拡散寄り）では、こびりついた泥を落とし切れない
+const STAIN = 0.4;             // 弱い水で洗ったときに薄く残る、こびりつきの量
 const DOWN_DEG = 270;          // 真下の向き（右を0度、反時計まわり）
 const BLOCK_HALF_DEG = 35;     // 真下からこの角度以内は地面に隠れて水が届かない
 const DEG = Math.PI / 180;
@@ -84,12 +86,16 @@ export function createMud() {
     return targets.map((s) => [tread(z.wheel, s), 1 / targets.length]);
   }
 
-  function spray(id, dt) {
+  // pressure：水の当たる強さ（1 が標準。ガンを直射にするほど強い）
+  function spray(id, dt, pressure = 1) {
     const z = byId.get(id);
     if (!z || z.amount <= 0 || !isReachable(id)) return false;
+    const weak = pressure < STUBBORN_PRESSURE;
+    if (weak && z.amount <= STAIN) return false; // 弱い水では、こびりつきはこれ以上落ちない
     const thin = z.amount < RUNOFF_BELOW;
-    let moved = z.amount * (1 - Math.exp(-WASH * dt));
-    if (z.amount - moved < TRACE) moved = z.amount;
+    let moved = z.amount * (1 - Math.exp(-WASH * pressure * dt));
+    if (weak) moved = Math.min(moved, z.amount - STAIN);
+    else if (z.amount - moved < TRACE) moved = z.amount;
     z.amount -= moved;
     const targets = thin ? [] : flowTargets(z);
     if (targets.length === 0) dropped[z.wheel] += moved;

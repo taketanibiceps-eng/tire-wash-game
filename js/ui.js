@@ -25,9 +25,27 @@ export function createUI(root, onAction, { screenPos } = {}) {
   const signals = el('div', 'bar-signals');
   const moves = el('div', 'bar-moves');
   bar.append(signals, moves);
+  // ガンの切り替え：上が直射、下が拡散。5段階
+  const nozzle = el('div', 'nozzle');
+  nozzle.append(el('div', 'nozzle-label', INFO.nozzleLabels[0]));
+  const nozzleButtons = [];
+  for (let n = 1; n <= 5; n++) {
+    const b = el('button', 'nozzle-btn');
+    b.type = 'button';
+    b.setAttribute('aria-label', 'ガンの段階 ' + n);
+    b.dataset.level = String(n);
+    const shape = el('span', 'nozzle-shape');
+    shape.style.width = (6 + (n - 1) * 7) + 'px'; // 下へ行くほど広がる水の形
+    b.append(shape);
+    b.addEventListener('click', (e) => { e.preventDefault(); if (!modalOpen) onAction('nozzle:' + n); });
+    nozzleButtons.push(b);
+    nozzle.append(b);
+  }
+  nozzle.append(el('div', 'nozzle-label', INFO.nozzleLabels[1]));
+  nozzle.hidden = true;
   const overlay = el('div', 'overlay');
   const rotate = el('div', 'rotate', INFO.rotate);
-  root.append(band, brake, bubbles, caption, bar, overlay, rotate);
+  root.append(band, brake, bubbles, caption, bar, nozzle, overlay, rotate);
   band.hidden = brake.hidden = caption.hidden = overlay.hidden = true;
 
   const ARM_DELAY_MS = 400;    // ボタンが出てから受け付けるまでの間
@@ -68,6 +86,15 @@ export function createUI(root, onAction, { screenPos } = {}) {
 
     setStep(label) { band.textContent = label; band.hidden = !label; },
     setSideBrake(on) { brake.hidden = !on; },
+
+    // ガンの切り替えを出す・隠す。level は今の段階（1＝直射 … 5＝拡散）
+    setNozzle({ visible, level }) {
+      nozzle.hidden = !visible;
+      for (const b of nozzleButtons) b.classList.toggle('is-on', Number(b.dataset.level) === level);
+    },
+
+    // 洗う場面では、ボタンを右上へ移す（画面の下のほうに指を置いてガンを使うため）
+    setBarTop(on) { bar.classList.toggle('is-top', on); },
 
     setButtons(list) {
       const labels = list.map((b) => b.label).join('|');
