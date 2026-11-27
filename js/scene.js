@@ -2,6 +2,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { FLOOR } from './floor.js';
+import { walkSeconds } from './score.js';
 
 const DEG = Math.PI / 180;
 const SIGNAL_POS = new THREE.Vector3(7.6, 0, 3.7);  // 合図の位置（車の前方、進路の外）
@@ -138,7 +139,7 @@ export function createScene(canvas, assets) {
   let floorOffsetX = 0;
   function floorView() {
     const cx = floorOffsetX + (FLOOR.x0 + FLOOR.x1) / 2;
-    return { pos: new THREE.Vector3(cx, 5.0, FLOOR.z0 - 5.6), look: new THREE.Vector3(cx, 0, -1.4) };
+    return { pos: new THREE.Vector3(cx, 5.0, FLOOR.z0 - 5.6), look: new THREE.Vector3(cx, 0, -1.9) };
   }
   function washView() {
     return { pos: new THREE.Vector3(truckX - 0.6, 1.05, 6.4), look: new THREE.Vector3(truckX - 0.6, 0.6, WHEEL_FACE_Z) };
@@ -154,7 +155,7 @@ export function createScene(canvas, assets) {
     return aspect >= 1.9 ? 1 : 1.9 / aspect;
   }
 
-  const moving = { active: false, from: new THREE.Vector3(), to: new THREE.Vector3(), t: 0, resolve: null };
+  const moving = { active: false, from: new THREE.Vector3(), to: new THREE.Vector3(), t: 0, duration: 1, resolve: null };
   const poses = { player: 'idle', driver: 'idle', guard: 'idle' };
   const armNow = { player: ARM.idle, guard: ARM.idle, driver: 0 };
   const sprayState = { on: false, target: new THREE.Vector3(), grip: new THREE.Vector3(), tip: new THREE.Vector3(), radius: 0.1 };
@@ -274,6 +275,7 @@ export function createScene(canvas, assets) {
     movePlayer(where) {
       const to = where === 'signal' ? SIGNAL_POS.clone() : new THREE.Vector3(truckX + 4.2, 0, 3.0);
       moving.from.copy(player.root.position); moving.to.copy(to); moving.t = 0; moving.active = true;
+      moving.duration = walkSeconds(moving.from.distanceTo(to)); // 離れているほど、歩くのに時間がかかる
       player.root.visible = true;
       return new Promise((resolve) => { moving.resolve = resolve; });
     },
@@ -330,14 +332,14 @@ export function createScene(canvas, assets) {
     },
 
     // ガンを指の位置（finger）に出し、水の当たる所（aim）へ向ける。radius は当たる範囲の半径（m）。
-    // ガンは目の前（1.2〜1.4m）に置く。握りが指の位置、ノズルは指から当たる所へ4分の3進んだ所
+    // ガンは目の前（1.2〜1.4m）に置く。指で隠れないよう、握りは指から当たる所へ3分の1進んだ所、ノズルは8割進んだ所
     aimGun(fingerX, fingerY, aimX, aimY, radius) {
       const floorMode = cam.mode === 'floor';
       setPointer(aimX, aimY);
       const hit = raycaster.ray.intersectPlane(floorMode ? floorPlane : facePlane, sprayState.target);
-      setPointer(fingerX, fingerY);
+      setPointer(fingerX + (aimX - fingerX) * 0.34, fingerY + (aimY - fingerY) * 0.34);
       sprayState.grip.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, 1.2);
-      setPointer(fingerX + (aimX - fingerX) * 0.75, fingerY + (aimY - fingerY) * 0.75);
+      setPointer(fingerX + (aimX - fingerX) * 0.8, fingerY + (aimY - fingerY) * 0.8);
       sprayState.tip.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, 1.42);
       sprayState.on = !!hit;
       sprayState.radius = radius;
@@ -349,7 +351,7 @@ export function createScene(canvas, assets) {
 
       // 歩く
       if (moving.active) {
-        moving.t = Math.min(1, moving.t + dt / 1.0);
+        moving.t = Math.min(1, moving.t + dt / moving.duration);
         player.root.position.lerpVectors(moving.from, moving.to, moving.t);
         if (moving.t >= 1) { moving.active = false; const r = moving.resolve; moving.resolve = null; if (r) r(); }
       }

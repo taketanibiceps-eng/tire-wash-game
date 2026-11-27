@@ -6,7 +6,7 @@ export const STATES = [
   's2_wash',
   's3_away', 's3_moving', 's3_short', 's3_stopped', 's3_wash',
   's4_check',
-  's5_away', 's5_ack', 's5_exit', 's5_exit_dirty',
+  's5_away', 's5_ack', 's5_exit',
   's6_floor',
   'result',
 ];
@@ -24,7 +24,7 @@ export const STEP_LABEL = {
   s2_wash: L2,
   s3_away: L3, s3_moving: L3, s3_short: L3, s3_stopped: L3, s3_wash: L3,
   s4_check: L4,
-  s5_away: L5, s5_ack: L5, s5_exit: L5, s5_exit_dirty: L5,
+  s5_away: L5, s5_ack: L5, s5_exit: L5,
   s6_floor: L6,
   result: '',
 };
@@ -40,16 +40,15 @@ export const BUTTON = {
   checkOk: '確認よし',
   start: 'はじめる',
   retry: 'もう一度やる',
+  finish: '洗い終わり',
   ok: 'わかった',
 };
 
 export const MISTAKE = {
   noStop: '洗わずに出すと、道路に泥が落ちます。ダンプが入ってきたら「止まれ」の合図を出します。',
   approachEarly: '車が止まり、サイドブレーキを引いてから近づきます。',
-  mudRemainsStep2: 'まだ泥が残っています。タイヤの溝、ホイール、タイヤハウスの泥を落とします。',
   stopLate: '止める所で「止まれ」の合図を出します。',
   skipCheck: '出す前に、泥が残っていないか目で確認します。',
-  dirtyExit: '泥が残っていました。出す前にタイヤ全体を目で確認します。',
   wrongSignal_s1: 'ダンプが入ってきたら、まず「止まれ」の合図を出します。',
   wrongSignal_s1_stopped: '車は止まっています。タイヤのそばへ行って洗います。',
   wrongSignal_s3_away: '地面に接している部分に、まだ泥が残っています。「少し前へ」の合図を出します。',
@@ -70,7 +69,7 @@ export const HINT = {
   s3_wash: '出てきた泥を洗います。洗い終わったら、目で確認します。',
   s4_check: '泥が残っていないか、タイヤ全体を見ます。',
   s5_away: '洗浄が終わったことを、運転手に合図で伝えます。',
-  s6_floor: '手前から排水溝に向かって、指でなぞって泥を押し流します。ガンを拡散にすると広く流せます。',
+  s6_floor: '手前から排水溝に向かって、指でなぞって泥を押し流します。ガンを拡散にすると広く流せます。終えるときは「洗い終わり」を押します。',
 };
 
 export const INFO = {
@@ -88,15 +87,21 @@ export const INFO = {
   noWebgl: 'この機種では表示できません',
   roadMud: '道路に泥の跡',
   roadClean: '道路に泥なし',
+  roadMudLeft: 'タイヤに泥が残っていたので、道路に泥が落ちました。',
   floorStart: 'ダンプが出ました。床の泥を、手前から排水溝へ向かって洗い流します。ガンを拡散にすると広く流せます。',
-  nozzleTire: 'ガンは左のボタンで直射〜拡散に切り替えられます。こびりついた泥は、直射に近いほどよく落ちます。',
+  nozzleTire: 'ガンは右のボタンで直射〜拡散に切り替えられます（洗いながらでも変えられます）。こびりついた泥は、直射に近いほどよく落ちます。',
   nozzleStain: '拡散では、こびりついた泥が薄く残ります。直射に近づけて落とします。',
   nozzleLabels: ['直射', '拡散'],
   floorDone: '床の泥を流し終えました。',
 };
 
 export const RESULT = {
-  title: '合格',
+  title: '結果',
+  time: (text) => `かかった時間　${text}`,
+  penalty: (count, seconds) => `間違い ${count}回（＋${seconds}秒）`,
+  tireLeft: (percent) => `タイヤの洗い残し　${percent}%`,
+  floorLeft: (percent) => `床の洗い残し　${percent}%`,
+  rankWord: { S: 'たいへんよい', A: 'よい', B: 'ふつう', C: 'もう少し', D: '洗い残しか時間に課題', E: 'やり直しましょう' },
   mistakes: (n) => `間違えた回数：${n}回`,
   summary: [
     '止める・動かす・出す。そのたびに合図を出し、運転手の了解を確かめてから動かします。',

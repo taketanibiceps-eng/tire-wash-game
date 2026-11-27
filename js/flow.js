@@ -19,7 +19,6 @@ const IGNORED_SIGNALS = {
   s1_stopping: ['signal:stop', 'signal:forward', 'signal:done'],
   s5_ack: ['signal:stop', 'signal:forward', 'signal:done'],
   s5_exit: ['signal:stop', 'signal:forward', 'signal:done'],
-  s5_exit_dirty: ['signal:stop', 'signal:forward', 'signal:done'],
   s3_moving: ['signal:forward'],
   s3_short: ['signal:stop'],
   s3_stopped: ['signal:stop'],
@@ -49,9 +48,8 @@ export function createFlow(ctx) {
       approach: () => to('s2_wash', 'player:toWheel'),
     },
     s2_wash: {
-      leave: () => (ctx.reachableRemaining() > 0
-        ? mistake('mudRemainsStep2')
-        : to('s3_away', 'player:toSignal', 'show:leaveAndSignal')),
+      // 泥が残っていても離れられる（洗い残しは最後に評価する）
+      leave: () => to('s3_away', 'player:toSignal', 'show:leaveAndSignal'),
     },
     s3_away: {
       'signal:forward': () => to('s3_moving', 'driver:ack', 'truck:advance'),
@@ -78,8 +76,7 @@ export function createFlow(ctx) {
       approach: () => to('s3_wash', 'player:toWheel'),
       'signal:done': () => {
         if (!flow.checked) return { ...mistake('skipCheck', 'player:toWheel'), state: 's3_wash' };
-        if (ctx.totalRemaining() > 0) return to('s5_exit_dirty', 'driver:ack', 'truck:exit', 'road:mud');
-        return to('s5_ack', 'driver:ack');
+        return to('s5_ack', 'driver:ack'); // 泥が残っていても出せる。残したぶんは道路を汚し、評価が下がる
       },
     },
     s5_ack: {
@@ -88,15 +85,10 @@ export function createFlow(ctx) {
     s5_exit: {
       'anim:done': () => to('s6_floor', 'floor:start'),
     },
-    // ⑥ ダンプが出たあと、床に落ちた泥を排水溝へ流す。流し終えたら合格
+    // ⑥ ダンプが出たあと、床の泥を排水溝へ流す。全部流れたら終わり。途中でも「洗い終わり」で終えられる
     s6_floor: {
       'floor:clean': () => to('result', 'result'),
-    },
-    s5_exit_dirty: {
-      'anim:done': () => {
-        flow.checked = false;
-        return { ...mistake('dirtyExit', 'truck:resetAfterAdvance', 'player:toWheel'), state: 's3_wash' };
-      },
+      finish: () => to('result', 'result'),
     },
     result: {
       retry: () => {

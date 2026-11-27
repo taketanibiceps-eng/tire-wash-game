@@ -18,6 +18,8 @@ export function createUI(root, onAction, { screenPos } = {}) {
   root.textContent = '';
 
   const band = el('div', 'band');
+  const timer = el('div', 'timer');
+  timer.hidden = true;
   const brake = el('div', 'brake', INFO.sideBrake);
   const caption = el('div', 'caption');
   const bubbles = el('div', 'bubbles');
@@ -37,15 +39,31 @@ export function createUI(root, onAction, { screenPos } = {}) {
     const shape = el('span', 'nozzle-shape');
     shape.style.width = (6 + (n - 1) * 7) + 'px'; // 下へ行くほど広がる水の形
     b.append(shape);
-    b.addEventListener('click', (e) => { e.preventDefault(); if (!modalOpen) onAction('nozzle:' + n); });
     nozzleButtons.push(b);
     nozzle.append(b);
   }
   nozzle.append(el('div', 'nozzle-label', INFO.nozzleLabels[1]));
   nozzle.hidden = true;
+  // 洗いながら変えられるよう、ガンを持つ指とは別の指で押す・なぞる操作を直接受ける
+  // （2本目の指のタップは click にならないので、pointer の出来事で受ける）
+  let nozzlePointer = null;
+  const pickNozzle = (e) => {
+    let best = null; let bestGap = Infinity;
+    for (const b of nozzleButtons) {
+      const r = b.getBoundingClientRect();
+      const gap = Math.abs((r.top + r.bottom) / 2 - e.clientY);
+      if (gap < bestGap) { bestGap = gap; best = b; }
+    }
+    if (best && !modalOpen) onAction('nozzle:' + best.dataset.level);
+  };
+  nozzle.addEventListener('pointerdown', (e) => { e.preventDefault(); nozzlePointer = e.pointerId; pickNozzle(e); });
+  nozzle.addEventListener('pointermove', (e) => { if (e.pointerId === nozzlePointer) pickNozzle(e); });
+  const endNozzle = (e) => { if (e.pointerId === nozzlePointer) nozzlePointer = null; };
+  nozzle.addEventListener('pointerup', endNozzle);
+  nozzle.addEventListener('pointercancel', endNozzle);
   const overlay = el('div', 'overlay');
   const rotate = el('div', 'rotate', INFO.rotate);
-  root.append(band, brake, bubbles, caption, bar, nozzle, overlay, rotate);
+  root.append(band, timer, brake, bubbles, caption, bar, nozzle, overlay, rotate);
   band.hidden = brake.hidden = caption.hidden = overlay.hidden = true;
 
   const ARM_DELAY_MS = 400;    // ボタンが出てから受け付けるまでの間
@@ -86,6 +104,8 @@ export function createUI(root, onAction, { screenPos } = {}) {
 
     setStep(label) { band.textContent = label; band.hidden = !label; },
     setSideBrake(on) { brake.hidden = !on; },
+    // 上の真ん中に出す、かかった時間。null で隠す
+    setTimer(text) { timer.hidden = text === null; if (text !== null && timer.textContent !== text) timer.textContent = text; },
 
     // ガンの切り替えを出す・隠す。level は今の段階（1＝直射 … 5＝拡散）
     setNozzle({ visible, level }) {
@@ -138,11 +158,15 @@ export function createUI(root, onAction, { screenPos } = {}) {
       });
     },
 
-    showResult({ mistakes, when }) {
-      const list = el('ul', 'summary');
-      for (const line of RESULT.summary) list.append(el('li', '', line));
-      const c = card(el('div', 'pass', RESULT.title), el('div', 'when', formatWhen(when)),
-        el('div', 'count', RESULT.mistakes(mistakes)), list,
+    // 結果：ランク（S〜E）、かかった時間、洗い残し
+    showResult({ rank, timeText, mistakes, penaltySeconds, tirePercent, floorPercent, when }) {
+      const lines = el('ul', 'result-lines');
+      lines.append(el('li', '', RESULT.time(timeText)));
+      if (mistakes > 0) lines.append(el('li', '', RESULT.penalty(mistakes, penaltySeconds)));
+      lines.append(el('li', '', RESULT.tireLeft(tirePercent)), el('li', '', RESULT.floorLeft(floorPercent)));
+      const head = el('div', 'rank-row');
+      head.append(el('div', 'rank rank-' + rank, rank), el('div', 'rank-word', RESULT.rankWord[rank]));
+      const c = card(el('div', 'result-title', RESULT.title), head, lines, el('div', 'when', formatWhen(when)),
         button(BUTTON.retry, 'primary', () => onAction('retry')));
       c.classList.add('card-result');
     },

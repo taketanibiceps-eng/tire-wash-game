@@ -6,7 +6,7 @@ export const AXLE_X = { front: 2.5, rear1: -1.0, rear2: -2.2 }; // 車の位置�
 const RAD2DEG = 180 / Math.PI;
 
 const START_X = -28;        // 入場を始める位置（通り過ぎるまで約10秒）
-const BAY_X = 0;            // 洗浄場で止める位置
+const BAY_ENTRY = -4;       // 洗浄場の入口。これより手前で合図されても、ここまでは進んでから止まる
 const INCOMING_SPEED = 3;   // 入場の速さ（m/秒）
 const BRAKE = 4;            // 減速（m/秒²）
 const PASS_X = 2.5;         // 止まれが無いままここを越えたら通り過ぎ
@@ -86,9 +86,8 @@ export function createTruck() {
       truck.x += truck.speed * dt;
       if (!reported && truck.x > PASS_X) { reported = true; events.push('overrun'); }
     } else if (phase === 'braking') {
-      const brakingDistance = (truck.speed * truck.speed) / (2 * BRAKE);
-      // 入場中は洗浄場の中央で止まれるところまで進んでから減速する
-      const slowDown = !stopAtBay || truck.x + brakingDistance >= BAY_X;
+      // 入場中は、合図された所で減速を始める（洗浄場に入る前なら、入口まで進んでから）
+      const slowDown = !stopAtBay || truck.x >= BAY_ENTRY;
       if (slowDown) truck.speed = Math.max(0, truck.speed - BRAKE * dt);
       truck.x += truck.speed * dt;
       if (truck.speed === 0) {

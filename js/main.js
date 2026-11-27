@@ -9,6 +9,7 @@ import { createScene, webglAvailable } from './scene.js';
 import { createUI } from './ui.js';
 import { createSpray } from './spray.js';
 import { createFloor } from './floor.js';
+import { tireLeftover, floorLeftover, score, formatTime } from './score.js';
 
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
@@ -54,10 +55,13 @@ async function boot() {
   const ui = createUI(uiRoot, (event) => act(event), { screenPos: (who) => scene.screenPos(who) });
   const floor = createFloor();
   const spray = createSpray(canvas, { scene });
+  let elapsed = 0;             // かかった時間（秒）。はじめてから床を洗い終えるまで
+  let tireLeft = 0;            // 出場したときの、タイヤの洗い残し（0〜1）
+  let lastResult = null;       // 最後の採点（確認用）
   let stainSec = 0;            // 拡散で薄く残った所に水をかけ続けている秒数
   let stainTold = 0;           // 「拡散では薄く残ります」を最後に出してからの秒数
   const wheelTarget = {
-    aim: [0.26, -0.07],        // ガンは横向き：握りが左、水は右のタイヤへ（少し上向き）
+    aim: [0.4, -0.11],         // ガンは横向き：握りが左、水は右のタイヤへ（少し上向き）。指から離して出す
     radius: (nozzle) => nozzle.tireRadius,
     apply(aimX, aimY, dt, nozzle) {
       let stuck = false;
@@ -70,7 +74,7 @@ async function boot() {
     },
   };
   const floorTarget = {
-    aim: [0, -0.27],           // ガンは前向き：排水溝（画面の奥）へまっすぐ構える（横へ振ると手前の角に届かない）
+    aim: [0, -0.4],            // ガンは前向き：排水溝（画面の奥）へまっすぐ構える（横へ振ると手前の角に届かない）
     radius: (nozzle) => nozzle.floorReach + 0.19,
     apply(aimX, aimY, dt, nozzle) {
       const p = scene.floorPoint(aimX, aimY);
@@ -102,6 +106,7 @@ async function boot() {
       if (s === 's3_wash') {
         list.push({ event: 'check', label: BUTTON.check, kind: 'act' }, { event: 'leave', label: BUTTON.leave, kind: 'move' });
       }
+      if (s === 's6_floor') list.push({ event: 'finish', label: BUTTON.finish, kind: 'act' });
       if (s === 's4_check' && panDone) {
         list.push({ event: 'rewash', label: BUTTON.rewash, kind: 'act' }, { event: 'checkOk', label: BUTTON.checkOk, kind: 'act' });
       }
@@ -121,6 +126,13 @@ async function boot() {
       const name = effect.slice(6);
       truck.command(name);
       if (name === 'resetIncoming') { mud.reset(); syncMud(); floor.reset(); floorDone = false; contactShown = false; scene.setCamera('wide'); scene.movePlayer('signal'); }
+      // はじめる／もう一度やる：時計を0に戻す（止めそこねてのやり直しでは戻さない）
+      if (name === 'resetIncoming' && flow.mistakes === 0) { elapsed = 0; tireLeft = 0; scene.setRoadMud(false); }
+      // 出場：タイヤに残した泥は、道路に落ちる
+      if (name === 'exit' && flow.state === 's5_exit') {
+        tireLeft = tireLeftover(mud);
+        if (tireLeft > 0.03) { scene.setRoadMud(true); ui.info(INFO.roadMudLeft, 5000); }
+      }
       return;
     }
     if (effect.startsWith('mistake:')) {
@@ -171,10 +183,17 @@ async function boot() {
         scene.setCamera('floor');
         ui.info(INFO.floorStart, 7000);
         break;
-      case 'result':
+      case 'result': {
         scene.setCamera('wide');
-        ui.showResult({ mistakes: flow.mistakes, when: new Date() });
+        const floorLeft = floorLeftover(floor);
+        const r = score({ seconds: elapsed, mistakes: flow.mistakes, tireLeft, floorLeft });
+        lastResult = { ...r, seconds: elapsed, tireLeft, floorLeft };
+        ui.showResult({
+          rank: r.rank, timeText: formatTime(elapsed), mistakes: flow.mistakes, penaltySeconds: r.penaltySeconds,
+          tirePercent: Math.round(tireLeft * 100), floorPercent: Math.round(floorLeft * 100), when: new Date(),
+        });
         break;
+      }
     }
   }
 
@@ -224,8 +243,11 @@ async function boot() {
   resize();
 
   if (new URLSearchParams(location.search).has('debug')) {
-    window.__game = { flow, truck, mud, floor, scene, ui, spray, act, get probe() { return probe; }, get draws() { return scene.drawCalls(); }, modelLoaded: assets.truck.modelLoaded, loaded: assets.loaded, get busy() { return busy; } };
+    window.__game = { flow, truck, mud, floor, scene, ui, spray, act, get probe() { return probe; }, get elapsed() { return elapsed; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, modelLoaded: assets.truck.modelLoaded, loaded: assets.loaded, get busy() { return busy; } };
   }
+
+  // パソコンでは、数字キー 1〜5 でもガンを切り替えられる
+  window.addEventListener('keydown', (e) => { if (e.key >= '1' && e.key <= '5') act('nozzle:' + e.key); });
 
   ui.showIntro();
   refresh();
@@ -253,6 +275,10 @@ async function boot() {
     const paused = document.hidden || ui.portrait() || ui.modalOpen;
     if (!paused) {
       measure(rawDt);
+      // 時計：はじめてから結果が出るまで。文を出して止めている間は進まない
+      const timed = flow.state !== 'intro' && flow.state !== 'result';
+      if (timed) elapsed += dt;
+      ui.setTimer(flow.state === 'intro' ? null : formatTime(elapsed));
       for (const ev of truck.update(dt)) {
         if (ev === 'stopped') {
           if (flow.state === 's1_stopping') bayStopX = truck.x;
