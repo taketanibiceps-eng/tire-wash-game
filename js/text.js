@@ -141,7 +141,7 @@ export function helpFor(state, ctx = {}) {
     lines.push('合図は、運転手から見える位置で出します。', '早めに止めると、タイヤまで歩く距離が長くなります。');
   }
   if (state === 's2_wash' || state === 's3_wash') {
-    lines.push(INFO.washTopDown);
+    lines.push('タイヤハウス、タイヤの上のほうから順に洗います。上の泥を落とすと、下へ流れてまた汚れます。');
     lines.push('ガンは右のボタンで直射〜拡散に切り替えられます（洗いながらでも変えられます）。');
     lines.push('こびりついた泥は直射に近いほどよく落ち、拡散では薄く残ります。');
     if (state === 's2_wash') lines.push(INFO.contactRemains + '少し前へ出してもらってから洗います。');
