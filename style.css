@@ -70,3 +70,19 @@ body { font-family: var(--font); color: var(--white); -webkit-user-select: none;
 .rank-word { font-size: 20px; font-weight: bold; }
 .card ul.result-lines { list-style: none; padding: 0; margin: 0 auto 8px; display: inline-block; text-align: left; font-size: 17px; line-height: 1.6; font-weight: bold; }
 @media (max-height: 400px) { .rank { font-size: 50px; width: 66px; height: 66px; } .card ul.result-lines { font-size: 15px; line-height: 1.45; } }
+
+/* ---- 「説明」「音」のボタン ---- */
+.tools { position: absolute; top: calc(46px + env(safe-area-inset-top)); left: calc(10px + env(safe-area-inset-left)); display: flex; gap: 6px; }
+.tools[hidden] { display: none; }
+.tool-btn { pointer-events: auto; min-height: 36px; padding: 0 12px; font: bold 14px var(--font); border-radius: 5px; border: 2px solid #fff; background: rgba(20, 37, 74, 0.9); color: #fff; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.card-help { border-top-color: var(--green); text-align: left; }
+.help-title { font-size: 17px; font-weight: bold; color: var(--green); margin-bottom: 6px; }
+.card ul.help-lines { font-size: 16px; line-height: 1.6; margin-bottom: 12px; }
+.card ul.help-lines li:first-child { font-weight: bold; }
+.card-help .btn { display: block; margin: 0 auto; }
+/* ---- 並びの整理：洗う場面は、右上にボタン、その下にガンの切り替え（重ならない位置に固定）---- */
+.nozzle { top: calc(112px + env(safe-area-inset-top)); transform: none; gap: 3px; padding: 4px 5px; }
+.nozzle-btn { height: 34px; }
+@media (max-height: 372px) { .nozzle-btn { height: 28px; } .nozzle { top: calc(104px + env(safe-area-inset-top)); } }
+@media (max-height: 330px) { .nozzle-btn { height: 23px; } .nozzle-shape { height: 12px; } }
+.bar.is-top .btn { min-height: 48px; font-size: 16px; }

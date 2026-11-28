@@ -41,6 +41,10 @@ export const BUTTON = {
   start: 'はじめる',
   retry: 'もう一度やる',
   finish: '洗い終わり',
+  help: '説明',
+  close: 'とじる',
+  soundOn: '音 入',
+  soundOff: '音 切',
   ok: 'わかった',
 };
 
@@ -60,6 +64,7 @@ export const MISTAKE = {
 
 export const HINT = {
   s1_incoming: '運転手から見える位置にいます。合図を出して、洗浄場でダンプを止めます。',
+  s1_stopping: '運転手が止まるのを待ちます。サイドブレーキを引いてから近づきます。',
   s1_stopped: 'サイドブレーキが引かれました。タイヤのそばへ行きます。',
   s2_wash: '泥は上から下へ流れます。上から順に、指でなぞって水をかけます。',
   s3_away: '地面に接している部分を洗うには、車を少し動かしてもらいます。',
@@ -69,6 +74,8 @@ export const HINT = {
   s3_wash: '出てきた泥を洗います。洗い終わったら、目で確認します。',
   s4_check: '泥が残っていないか、タイヤ全体を見ます。',
   s5_away: '洗浄が終わったことを、運転手に合図で伝えます。',
+  s5_ack: '運転手が了解しました。誘導員の合図で出場します。',
+  s5_exit: '誘導員が道路の安全を確かめて、ダンプを出します。',
   s6_floor: '手前から排水溝に向かって、指でなぞって泥を押し流します。ガンを拡散にすると広く流せます。終えるときは「洗い終わり」を押します。',
 };
 
@@ -123,4 +130,24 @@ export function hintFor(state, { reachable = 0, checked = false } = {}) {
     return '洗浄が終わったことを、運転手に「洗浄完了」の合図で伝えます。';
   }
   return HINT[state];
+}
+
+// 「説明」ボタンを押したときに出す中身。1行目は今やること、あとはその場面のコツ
+export function helpFor(state, ctx = {}) {
+  const lines = [];
+  const now = hintFor(state, ctx);
+  if (now) lines.push(now);
+  if (state.startsWith('s1')) {
+    lines.push('合図は、運転手から見える位置で出します。', '早めに止めると、タイヤまで歩く距離が長くなります。');
+  }
+  if (state === 's2_wash' || state === 's3_wash') {
+    lines.push(INFO.washTopDown);
+    lines.push('ガンは右のボタンで直射〜拡散に切り替えられます（洗いながらでも変えられます）。');
+    lines.push('こびりついた泥は直射に近いほどよく落ち、拡散では薄く残ります。');
+    if (state === 's2_wash') lines.push(INFO.contactRemains + '少し前へ出してもらってから洗います。');
+    lines.push('洗い終わりは自分で決めます。洗い残しは、最後の評価に出ます。');
+  }
+  if (state === 's3_away' || state === 's3_moving' || state === 's3_short') lines.push(INFO.leaveAndSignal);
+  if (state === 's6_floor') lines.push('床の洗い残しも、最後の評価に出ます。');
+  return { title: STEP_LABEL[state] || '', lines };
 }

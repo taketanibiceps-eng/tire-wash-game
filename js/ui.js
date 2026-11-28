@@ -20,8 +20,16 @@ export function createUI(root, onAction, { screenPos } = {}) {
   const band = el('div', 'band');
   const timer = el('div', 'timer');
   timer.hidden = true;
+  // 「説明」と「音」のボタン（左上、手順の帯の下）
+  const tools = el('div', 'tools');
+  const helpBtn = el('button', 'tool-btn', BUTTON.help);
+  const soundBtn = el('button', 'tool-btn', BUTTON.soundOn);
+  for (const [b, ev] of [[helpBtn, 'help'], [soundBtn, 'sound']]) {
+    b.type = 'button';
+    b.addEventListener('click', (e) => { e.preventDefault(); if (!modalOpen) onAction(ev); });
+  }
+  tools.append(helpBtn, soundBtn);
   const brake = el('div', 'brake', INFO.sideBrake);
-  const caption = el('div', 'caption');
   const bubbles = el('div', 'bubbles');
   const bar = el('div', 'bar');
   const signals = el('div', 'bar-signals');
@@ -63,13 +71,12 @@ export function createUI(root, onAction, { screenPos } = {}) {
   nozzle.addEventListener('pointercancel', endNozzle);
   const overlay = el('div', 'overlay');
   const rotate = el('div', 'rotate', INFO.rotate);
-  root.append(band, timer, brake, bubbles, caption, bar, nozzle, overlay, rotate);
-  band.hidden = brake.hidden = caption.hidden = overlay.hidden = true;
+  root.append(band, tools, timer, brake, bubbles, bar, nozzle, overlay, rotate);
+  band.hidden = brake.hidden = overlay.hidden = tools.hidden = true;
 
   const ARM_DELAY_MS = 400;    // ボタンが出てから受け付けるまでの間
   let armedAt = 0;
   let lastLabels = '';
-  let captionTimer = null;
   let modalOpen = false;
   const liveBubbles = new Set();
 
@@ -104,6 +111,21 @@ export function createUI(root, onAction, { screenPos } = {}) {
 
     setStep(label) { band.textContent = label; band.hidden = !label; },
     setSideBrake(on) { brake.hidden = !on; },
+    // 「説明」「音」のボタンを出す・隠す
+    setTools(visible) { tools.hidden = !visible; },
+    setSound(on) { soundBtn.textContent = on ? BUTTON.soundOn : BUTTON.soundOff; },
+    // 「説明」を押したときの案内。読んでいる間は止まる。「とじる」で戻る
+    showHelp({ title, lines }) {
+      modalOpen = true;
+      const list = el('ul', 'help-lines');
+      for (const line of lines) list.append(el('li', '', line));
+      const c = card(el('div', 'help-title', title), list, button(BUTTON.close, 'primary', () => {
+        modalOpen = false;
+        overlay.hidden = true;
+        overlay.textContent = '';
+      }));
+      c.classList.add('card-help');
+    },
     // 上の真ん中に出す、かかった時間。null で隠す
     setTimer(text) { timer.hidden = text === null; if (text !== null && timer.textContent !== text) timer.textContent = text; },
 
@@ -135,13 +157,6 @@ export function createUI(root, onAction, { screenPos } = {}) {
       liveBubbles.add(item);
       ui.update();
       setTimeout(() => { b.remove(); liveBubbles.delete(item); }, ms);
-    },
-
-    info(text, ms = 4000) {
-      caption.textContent = text;
-      caption.hidden = false;
-      clearTimeout(captionTimer);
-      captionTimer = setTimeout(() => { caption.hidden = true; }, ms);
     },
 
     // 画面を止めて文を出す。「わかった」で閉じる

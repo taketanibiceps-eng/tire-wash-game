@@ -111,22 +111,28 @@ export function createScene(canvas, assets) {
   const GUN_LENGTH = 0.62;
   gun.visible = false;
 
-  // 水：ノズルから当たる所へ広がる円すい。直射は細く濃く、拡散は広く薄い
-  const cone = new THREE.Mesh(
+  // 水：ノズルの口から、当たる範囲へ向けて放射状に広がる水の筋と、その上を飛ぶ水滴。
+  // 直射では筋が1本にまとまり、拡散では口から円すい状に広がる
+  const water = new THREE.Group();
+  water.visible = false;
+  const STREAKS = 18;
+  const streakGeo = new THREE.CylinderGeometry(0.022, 0.004, 1, 5);   // 口の側が細く、当たる側が太い
+  const streakMat = new THREE.MeshBasicMaterial({ color: 0xf2fbff, transparent: true, opacity: 0.8, depthWrite: false });
+  const dropGeo = new THREE.SphereGeometry(0.035, 6, 4);
+  const dropMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 });
+  const mist = new THREE.Mesh(
     new THREE.CylinderGeometry(1, 0.02, 1, 18, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xe8f6ff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false }));
-  cone.visible = false;
-  const core = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.02, 0.012, 1, 6),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
-  core.visible = false;
-  const splash = new THREE.Group();
-  for (let i = 0; i < 12; i++) {
-    splash.add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 4),
-      new THREE.MeshBasicMaterial({ color: 0xeef9ff, transparent: true, opacity: 0.85 })));
+    new THREE.MeshBasicMaterial({ color: 0xe8f6ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+  water.add(mist);
+  const streaks = []; const drops = [];
+  for (let i = 0; i < STREAKS; i++) {
+    const line = new THREE.Mesh(streakGeo, streakMat);
+    const drop = new THREE.Mesh(dropGeo, dropMat);
+    streaks.push(line); drops.push(drop);
+    water.add(line, drop);
   }
-  splash.visible = false;
-  scene.add(gun, cone, core, splash);
+  const streakEnd = new THREE.Vector3(); const streakDir = new THREE.Vector3();
+  scene.add(gun, water);
 
   let truckX = -14;
   let clock = 0;
@@ -388,7 +394,7 @@ export function createScene(canvas, assets) {
       camera.lookAt(cam.look);
 
       // ガンと水
-      gun.visible = cone.visible = core.visible = splash.visible = sprayState.on;
+      gun.visible = water.visible = sprayState.on;
       if (sprayState.on) {
         const to = sprayState.target;
         // ガン：握り（指の位置）からノズルへ。握りや切り替えの取っ手が横に見える向きにそろえる
@@ -402,27 +408,35 @@ export function createScene(canvas, assets) {
         gun.position.copy(sprayState.grip);
         const s = gunLen / GUN_LENGTH;
         gun.scale.set(s * 1.6, s, s * 1.6);                                     // 細いと見えないので、太さだけ少し強調する
-        // 水：ノズルの先（細い側）から、当たる所（広い側）へ広がる円すい
-        tmpDir.copy(to).sub(sprayState.tip);
+        // 水：ノズルの口から、当たる範囲の中の点へ向けて、筋を放射状に飛ばす
+        const tip = sprayState.tip;
+        const r = sprayState.radius;
+        const floorMode = cam.mode === 'floor';
+        tmpDir.copy(to).sub(tip);
         const len = Math.max(0.05, tmpDir.length());
         tmpDir.normalize();
-        const r = sprayState.radius;
-        cone.position.copy(sprayState.tip).add(to).multiplyScalar(0.5);
-        cone.scale.set(r, len, r);
-        cone.quaternion.setFromUnitVectors(UP, tmpDir);
-        cone.material.opacity = 0.16 + 0.3 * Math.max(0, 1 - r / 0.6) + 0.04 * Math.sin(clock * 30);
-        core.position.copy(cone.position);
-        core.scale.set(1, len, 1);
-        core.quaternion.copy(cone.quaternion);
-        core.material.opacity = Math.max(0, 0.95 - r * 1.6);
-        splash.position.copy(to);
-        const floorMode = cam.mode === 'floor';
-        splash.children.forEach((s, i) => {
-          const a = clock * 9 + i * 0.55;
-          const d = r * (0.3 + ((clock * 2.3 + i * 0.37) % 1) * 0.8);
-          if (floorMode) s.position.set(Math.cos(a) * d, 0.05 + 0.1 * Math.abs(Math.sin(a * 3)), Math.sin(a) * d);
-          else s.position.set(Math.cos(a) * d, Math.sin(a) * d, 0.05);
-        });
+        mist.position.copy(tip).add(to).multiplyScalar(0.5);
+        mist.scale.set(r, len, r);
+        mist.quaternion.setFromUnitVectors(UP, tmpDir);
+        streakMat.opacity = 0.55 + 0.35 * Math.max(0, 1 - r / 0.5);
+        for (let i = 0; i < STREAKS; i++) {
+          // 1本目は真ん中。あとは角度を等分し、外まわり・中ほど・内側を交互に
+          const angle = (i / STREAKS) * Math.PI * 2 + 0.25 * Math.sin(clock * 5 + i * 1.7);
+          const reachOut = i === 0 ? 0 : [1, 0.55, 0.8, 0.3][i % 4];
+          const du = Math.cos(angle) * r * reachOut; const dv = Math.sin(angle) * r * reachOut;
+          streakEnd.copy(to);
+          if (floorMode) { streakEnd.x += du; streakEnd.z += dv; } else { streakEnd.x += du; streakEnd.y += dv; }
+          streakDir.copy(streakEnd).sub(tip);
+          const l = streakDir.length();
+          streakDir.normalize();
+          streaks[i].position.copy(tip).addScaledVector(streakDir, l / 2);
+          streaks[i].scale.set(1, l, 1);
+          streaks[i].quaternion.setFromUnitVectors(UP, streakDir);
+          // 水滴は、口から当たる所へ飛んでいく（筋ごとに時間をずらす）
+          const t = (clock * 2.8 + i * 0.37) % 1;
+          drops[i].position.copy(tip).addScaledVector(streakDir, l * t);
+          drops[i].scale.setScalar(0.5 + t);
+        }
       }
     },
   };

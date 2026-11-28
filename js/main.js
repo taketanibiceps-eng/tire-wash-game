@@ -1,6 +1,6 @@
 // 部品をつなぐ所。進行（flow）の結果を、画面の動きに直す。
 
-import { STEP_LABEL, BUTTON, MISTAKE, INFO, hintFor } from './text.js';
+import { STEP_LABEL, BUTTON, MISTAKE, INFO, helpFor } from './text.js';
 import { createFlow } from './flow.js';
 import { createTruck, AXLE_X } from './truck.js';
 import { createMud } from './mud.js';
@@ -10,11 +10,11 @@ import { createUI } from './ui.js';
 import { createSpray } from './spray.js';
 import { createFloor } from './floor.js';
 import { tireLeftover, floorLeftover, score, formatTime } from './score.js';
+import { createSound } from './sound.js';
 
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
 
-const HINT_AFTER_SEC = 15;
 const BUMPER_AHEAD = 3.6;      // 車の位置から先端（バンパー）までの長さ
 const STOP_LINE_ADVANCE = 0.92; // 止める目安（タイヤ約105度ぶん）
 
@@ -54,12 +54,12 @@ async function boot() {
   const scene = createScene(canvas, assets);
   const ui = createUI(uiRoot, (event) => act(event), { screenPos: (who) => scene.screenPos(who) });
   const floor = createFloor();
+  const sound = createSound(window.AudioContext || window.webkitAudioContext || null);
   const spray = createSpray(canvas, { scene });
   let elapsed = 0;             // かかった時間（秒）。はじめてから床を洗い終えるまで
   let tireLeft = 0;            // 出場したときの、タイヤの洗い残し（0〜1）
   let lastResult = null;       // 最後の採点（確認用）
   let stainSec = 0;            // 拡散で薄く残った所に水をかけ続けている秒数
-  let stainTold = 0;           // 「拡散では薄く残ります」を最後に出してからの秒数
   const wheelTarget = {
     aim: [0.4, -0.11],         // ガンは横向き：握りが左、水は右のタイヤへ（少し上向き）。指から離して出す
     radius: (nozzle) => nozzle.tireRadius,
@@ -116,6 +116,7 @@ async function boot() {
     spray.enable(!busy && WASH_STATES.includes(s));
     ui.setNozzle({ visible: WASH_STATES.includes(s), level: spray.level });
     ui.setBarTop(WASH_STATES.includes(s));
+    ui.setTools(s !== 'intro' && s !== 'result');
     const showLine = ['s3_away', 's3_moving', 's3_short'].includes(s);
     scene.setStopLine(showLine ? bayStopX + BUMPER_AHEAD + STOP_LINE_ADVANCE : null);
   }
@@ -131,11 +132,12 @@ async function boot() {
       // 出場：タイヤに残した泥は、道路に落ちる
       if (name === 'exit' && flow.state === 's5_exit') {
         tireLeft = tireLeftover(mud);
-        if (tireLeft > 0.03) { scene.setRoadMud(true); ui.info(INFO.roadMudLeft, 5000); }
+        if (tireLeft > 0.03) scene.setRoadMud(true);
       }
       return;
     }
     if (effect.startsWith('mistake:')) {
+      sound.play('mistake');
       await ui.stop(MISTAKE[effect.slice(8)]);
       scene.setRoadMud(false);
       return;
@@ -143,21 +145,19 @@ async function boot() {
     switch (effect) {
       case 'driver:ack':
         scene.pose('driver', 'ack');
+        sound.play('ack');
         ui.bubble('driver', INFO.driverAck, 1300);
         setTimeout(() => scene.pose('driver', 'idle'), 1300);
         break;
       case 'guard:ok':
         scene.pose('guard', 'ok');
+        sound.play('ack');
         ui.bubble('guard', INFO.guardOk, 2600);
         setTimeout(() => scene.pose('guard', 'idle'), 4000);
         break;
       case 'player:toWheel':
         await scene.movePlayer('wheel');
         scene.setCamera('wash');
-        if (flow.state === 's2_wash') {
-          ui.info(INFO.washTopDown, 7000);
-          setTimeout(() => { if (flow.state === 's2_wash') ui.info(INFO.nozzleTire, 8000); }, 7500);
-        }
         break;
       case 'player:toSignal':
         scene.setCamera('wide');
@@ -176,18 +176,15 @@ async function boot() {
           await new Promise((resolve) => { exitWaiter = resolve; });
         }
         break;
-      case 'show:leaveAndSignal':
-        ui.info(INFO.leaveAndSignal, 4500);
-        break;
       case 'floor:start':
         scene.setCamera('floor');
-        ui.info(INFO.floorStart, 7000);
         break;
       case 'result': {
         scene.setCamera('wide');
         const floorLeft = floorLeftover(floor);
         const r = score({ seconds: elapsed, mistakes: flow.mistakes, tireLeft, floorLeft });
         lastResult = { ...r, seconds: elapsed, tireLeft, floorLeft };
+        sound.play('result', r.rank);
         ui.showResult({
           rank: r.rank, timeText: formatTime(elapsed), mistakes: flow.mistakes, penaltySeconds: r.penaltySeconds,
           tirePercent: Math.round(tireLeft * 100), floorPercent: Math.round(floorLeft * 100), when: new Date(),
@@ -217,6 +214,20 @@ async function boot() {
 
   // ボタンからの操作
   function act(event) {
+    sound.unlock(); // 音は、画面を押したあとでないと鳴らせない
+    // 「説明」：今の場面でやることとコツを出す（読んでいる間は時計が止まる）
+    if (event === 'help') {
+      sound.play('click');
+      ui.showHelp(helpFor(flow.state, { reachable: mud.reachableRemaining(), checked: flow.checked }));
+      return;
+    }
+    // 「音」：入・切
+    if (event === 'sound') {
+      sound.setMuted(!sound.muted);
+      ui.setSound(!sound.muted);
+      sound.play('click');
+      return;
+    }
     // ガンの切り替えは、進行とは別。いつでも受ける
     if (event.startsWith('nozzle:')) {
       spray.setLevel(Number(event.slice(7)));
@@ -231,10 +242,10 @@ async function boot() {
     if (SIGNAL_POSE[event]) {
       const label = { 'signal:stop': BUTTON.stop, 'signal:forward': BUTTON.forward, 'signal:done': BUTTON.done }[event];
       scene.pose('player', SIGNAL_POSE[event]);
+      sound.play('whistle');
       ui.bubble('player', `合図：${label}`, 1500);
       setTimeout(() => scene.pose('player', 'idle'), 1500);
     }
-    if (event === 'checkOk') ui.info(INFO.checked, 4500);
     dispatch(event);
   }
 
@@ -243,7 +254,7 @@ async function boot() {
   resize();
 
   if (new URLSearchParams(location.search).has('debug')) {
-    window.__game = { flow, truck, mud, floor, scene, ui, spray, act, get probe() { return probe; }, get elapsed() { return elapsed; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, modelLoaded: assets.truck.modelLoaded, loaded: assets.loaded, get busy() { return busy; } };
+    window.__game = { flow, truck, mud, floor, scene, ui, spray, act, get probe() { return probe; }, get elapsed() { return elapsed; }, sound, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, modelLoaded: assets.truck.modelLoaded, loaded: assets.loaded, get busy() { return busy; } };
   }
 
   // パソコンでは、数字キー 1〜5 でもガンを切り替えられる
@@ -301,31 +312,15 @@ async function boot() {
       scene.setFloorLayer({ offsetX: bayStopX + FLOOR_SHIFT, cells: floor.cells, deposit: 1 });
       if (flow.state === 's6_floor' && !floorDone && floor.remaining() === 0) {
         floorDone = true;
-        ui.info(INFO.floorDone, 2500);
         setTimeout(() => dispatch('floor:clean'), 1300);
       }
       spray.update(dt);
-      // 拡散で薄く残った所に1秒かけ続けたら、直射に近づけるよう案内する（8秒に1回まで）
-      stainTold += dt;
-      if (stainSec > 1 && stainTold > 8) { stainTold = 0; ui.info(INFO.nozzleStain, 5000); }
+      sound.spray(spray.active, spray.level);
+      sound.engine(truck.speed, truck.x < 17 && !['intro', 's6_floor', 'result'].includes(flow.state));
       scene.setTruck({ x: truck.x, wheelDeg: truck.wheelDeg, sideBrake: truck.sideBrake });
       ui.setSideBrake(truck.sideBrake && flow.state !== 'intro' && flow.state !== 'result');
 
-      if (flow.state === 's2_wash' && !contactShown && mud.reachableRemaining() === 0) {
-        contactShown = true;
-        ui.info(INFO.contactRemains, 8000);
-      }
 
-      idleSec += dt;
-      // 落とせる泥に水をかけている間は「操作中」。落とせない所にかけ続けているだけなら手がかりを出す
-      const reachable = mud.reachableRemaining();
-      const working = flow.state === 's6_floor' ? floor.remaining() > 0 : reachable > 0;
-      if (spray.active && working) idleSec = 0;
-      const hint = hintFor(flow.state, { reachable, checked: flow.checked });
-      if (idleSec > HINT_AFTER_SEC && !busy && hint) {
-        ui.info(hint, 6000);
-        idleSec = 0;
-      }
       scene.update(dt);
     }
     ui.update();
