@@ -1,0 +1,399 @@
+// VR版の、部品をつなぐ所。進行（vrflow）の結果を、場面の動きに直す。
+
+import { createTruck, AXLE_X } from '../truck.js';
+import { createFloor } from '../floor.js';
+import { loadAssets } from '../assets.js';
+import { floorLeftover, score, formatTime } from '../score.js';
+import { createSound } from '../sound.js';
+import { nozzleAt, NOZZLE } from '../nozzle.js';
+import { webglAvailable } from '../scene.js';
+import { createSides } from './sides.js';
+import { createInspect } from './inspect.js';
+import { createVrFlow } from './vrflow.js';
+import { createVrScene } from './vrscene.js';
+import { createRig } from './rig.js';
+import { drainPush } from './jet.js';
+import { inDanger, seenByDriver, step, wheelSpots, SPAWN } from './stand.js';
+import { STEP, BUTTON, MISTAKE, INFO, RESULT, howTo, helpFor } from './vrtext.js';
+
+const canvas = document.getElementById('stage');
+const startBox = document.getElementById('start');
+const startMsg = document.getElementById('startMsg');
+const btnVr = document.getElementById('enterVr');
+const btnPc = document.getElementById('enterPc');
+
+const WALK_SPEED = 1.6;         // 歩く速さ（m/秒）
+const BUMPER_AHEAD = 3.6;       // 車の位置から先端（バンパー）までの長さ
+const STOP_LINE_ADVANCE = 0.92; // 止める目安（タイヤ約105度ぶん）
+const FLOOR_SHIFT = 0.4;        // 床の泥の範囲を、止めた位置と前へ出した位置の間に合わせる
+const DROP_Z = 1.3;             // タイヤの真下の位置（手前の面。反対の面は −1.3）
+const DROP_SCALE = 0.35;        // タイヤの泥1区画ぶんが、床の1マスに対してどれだけの量か
+const TIME_FULL = 300;          // 時間の点：ここまで満点（仮。人が遊んだ実測で直す）
+const TIME_ZERO = 720;          // 時間の点：ここで0点（仮）
+const SIGNAL_STATES = ['incoming', 'stopping', 'wash1', 'moving', 'short', 'wash2', 'ack', 'exit'];
+const LIVE_STATES = ['incoming', 'stopping', 'moving', 'exit']; // 車が動く場面
+const FLOOR_STATES = ['wash1', 'short', 'wash2', 'ack', 'exit', 'floor'];
+const SIGNAL_LABEL = { 'signal:stop': BUTTON.stop, 'signal:forward': BUTTON.forward, 'signal:done': BUTTON.done };
+
+async function boot() {
+  if (!webglAvailable()) { startMsg.textContent = 'この機種では表示できません。'; return; }
+  startMsg.textContent = '読み込んでいます…';
+
+  const truck = createTruck();
+  const sides = createSides();
+  const floor = createFloor();
+  const spots = wheelSpots();
+  const inspect = createInspect(spots);
+  const assets = await loadAssets({ farMud: true });
+  const view = createVrScene(canvas, assets);
+  const rig = createRig(view, canvas);
+  const sound = createSound(window.AudioContext || window.webkitAudioContext || null);
+  const debug = new URLSearchParams(location.search).has('debug');
+
+  let level = 3;               // ガンの段階（1＝直射 … 5＝拡散）
+  let elapsed = 0;             // かかった時間（秒）
+  let tireLeft = 0;            // 出場したときの、タイヤの洗い残し（0〜1）
+  let lastResult = null;
+  let bayStopX = 0;            // ①で止まった位置
+  let busy = false;            // 合図のあとの動きの間は、次の合図を受けない
+  let floorDone = false;
+  let exitWaiter = null;
+  let modal = null;            // 目の前に出している板（開いている間は時間を止める）
+  let notice = null;           // 板に出す一言 { text, left }
+  let spraying = false;
+  let queue = Promise.resolve();
+
+  const head = () => rig.head();
+  const seenNow = () => { const p = head().pos; return seenByDriver(p.x, p.z, truck.x); };
+
+  const flow = createVrFlow({
+    seen: seenNow,
+    inspected: () => inspect.done(),
+    advanceDeg: () => truck.advanceDeg,
+  });
+
+  function syncMud() { for (const id of sides.ids()) view.setMud(id, sides.amount(id)); }
+  function say(text, seconds = 6) { notice = { text, left: seconds }; }
+
+  // 目の前に板を出して、ボタンが押されるのを待つ
+  function openModal(spec) {
+    return new Promise((resolve) => {
+      modal = { resolve };
+      view.openModal(spec);
+    });
+  }
+  function closeModal(id) {
+    const m = modal; modal = null;
+    view.closeModal();
+    if (m) m.resolve(id);
+  }
+
+  // 左手の板：今の手順・時間・状態と、合図のボタン
+  function boardSpec() {
+    const s = flow.state;
+    const lines = [];
+    if (notice) lines.push({ text: notice.text, color: '#ffe07a', bold: true });
+    lines.push(`時間 ${formatTime(elapsed).replace(/\.\d$/, '')}　${INFO.nozzle(nozzleAt(level).name)}（${level}/${NOZZLE.length}）`);
+    if (SIGNAL_STATES.includes(s)) {
+      if (truck.sideBrake) lines.push({ text: `● ${INFO.sideBrake}`, color: '#ff8a80' });
+      else if (LIVE_STATES.includes(s)) lines.push({ text: INFO.moving, color: '#ffe07a' });
+      const ok = seenNow();
+      lines.push({ text: ok ? `○ ${INFO.seenOk}` : `× ${INFO.seenNg}`, color: ok ? '#9be7b0' : '#c9d2e3' });
+    }
+    if (s === 'wash2') lines.push(INFO.inspect(inspect.count(), inspect.total));
+    const signals = SIGNAL_STATES.includes(s) && !busy;
+    const rows = [[
+      { id: 'signal:stop', label: BUTTON.stop, kind: 'signal', disabled: !signals },
+      { id: 'signal:forward', label: BUTTON.forward, kind: 'signal', disabled: !signals },
+      { id: 'signal:done', label: BUTTON.done, kind: 'signal', disabled: !signals },
+    ], [{ id: 'help', label: BUTTON.help, kind: 'plain' }]];
+    if (s === 'floor') rows[1].push({ id: 'finish', label: BUTTON.finish, kind: 'act' });
+    return { title: STEP[s] || INFO.title, lines, buttonRows: rows };
+  }
+
+  // flow が返した effects を、順に場面の動きへ直す
+  async function runEffect(effect) {
+    if (effect.startsWith('truck:')) {
+      const name = effect.slice(6);
+      truck.command(name);
+      if (name === 'resetIncoming') {
+        sides.reset(); syncMud(); floor.reset(); inspect.reset(); view.clearWheelMarks(); floorDone = false;
+        // はじめる／もう一度やる：時計を0に戻す（止めそこねてのやり直しでは戻さない）
+        if (flow.mistakes === 0) { elapsed = 0; tireLeft = 0; view.setRoadMud(false); }
+      }
+      // 出場：タイヤに残した泥は、道路に落ちる
+      if (name === 'exit' && flow.state === 'exit') {
+        tireLeft = sides.leftover();
+        if (tireLeft > 0.03) view.setRoadMud(true);
+      }
+      return;
+    }
+    if (effect.startsWith('mistake:')) {
+      const code = effect.slice(8);
+      sound.play('mistake');
+      await openModal({ title: '間違い', lines: [MISTAKE[code]], buttonRows: [[{ id: 'ok', label: BUTTON.ok }]] });
+      if (code === 'noStop') view.setRoadMud(false);
+      return;
+    }
+    switch (effect) {
+      case 'driver:ack':
+        view.pose('driver', 'ack');
+        sound.play('ack');
+        view.bubble('driver', INFO.driverAck, 1500);
+        setTimeout(() => view.pose('driver', 'idle'), 1300);
+        break;
+      case 'guard:ok':
+        view.pose('guard', 'ok');
+        sound.play('ack');
+        view.bubble('guard', INFO.guardOk, 2600);
+        setTimeout(() => view.pose('guard', 'idle'), 4000);
+        break;
+      case 'player:reset':
+        rig.place(SPAWN.x, SPAWN.z, SPAWN.yawDeg);
+        break;
+      case 'road:mud':
+        view.setRoadMud(true);
+        // ①で止めなかったとき：道路へ出ていく所まで見せてから、文を出す
+        if (flow.state === 'incoming') {
+          truck.command('exit');
+          await new Promise((resolve) => { exitWaiter = resolve; });
+        }
+        break;
+      case 'floor:start':
+        say('ダンプが出ました。床の泥を、排水溝へ向かって洗い流します。', 10);
+        break;
+      case 'result': {
+        const floorLeft = floorLeftover(floor);
+        const r = score({ seconds: elapsed, mistakes: flow.mistakes, tireLeft, floorLeft, timeFull: TIME_FULL, timeZero: TIME_ZERO });
+        lastResult = { ...r, seconds: elapsed, tireLeft, floorLeft };
+        sound.play('result', r.rank);
+        const lines = [
+          { text: `ランク ${r.rank}`, big: true, color: '#f6c21c' },
+          { text: RESULT.rankWord[r.rank], bold: true },
+          RESULT.time(formatTime(elapsed)),
+          RESULT.penalty(flow.mistakes, r.penaltySeconds),
+          RESULT.tireLeft(Math.round(tireLeft * 100)),
+          RESULT.floorLeft(Math.round(floorLeft * 100)),
+        ];
+        openModal({ title: RESULT.title, lines, buttonRows: [[{ id: 'retry', label: BUTTON.retry }]] }).then(() => dispatch('retry'));
+        break;
+      }
+    }
+  }
+
+  function dispatch(event) {
+    const before = flow.state;
+    const result = flow.dispatch(event);
+    // 道路の泥は、間違いの文より先に見せる
+    const effects = [...result.effects].sort((a, b) => (b === 'road:mud') - (a === 'road:mud'));
+    if (effects.length === 0 && flow.state === before) return queue;
+    if (flow.state !== before) {
+      if (flow.state === 'wash1' && before === 'stopping') say('サイドブレーキが引かれました。タイヤのそばへ行って洗います。');
+      if (flow.state === 'wash2') say('止まりました。出てきた泥を洗い、6本を目で確認します。');
+      if (flow.state === 'short') say('まだ泥が出てきていません。もう一度「少し前へ」。');
+    }
+    queue = queue.then(async () => {
+      busy = true;
+      for (const effect of effects) await runEffect(effect);
+      if (flow.state === 'ack') setTimeout(() => dispatch('anim:done'), 1500);
+      busy = false;
+    });
+    return queue;
+  }
+
+  // 板のボタンを押した
+  function click(panel, id) {
+    sound.unlock();
+    if (panel === 'modal') { sound.play('click'); closeModal(id); return; }
+    if (modal) return;
+    if (id === 'help') {
+      sound.play('click');
+      const h = helpFor(flow.state, { vr: rig.vr, inspected: inspect.count(), total: inspect.total });
+      const lines = h.lines.length ? h.lines : [INFO.lead];
+      openModal({ title: h.title || BUTTON.help, lines, buttonRows: [[{ id: 'close', label: BUTTON.close, kind: 'plain' }]] });
+      return;
+    }
+    if (busy) return;
+    if (SIGNAL_LABEL[id]) {
+      sound.play('whistle');
+      say(`合図：${SIGNAL_LABEL[id]}`, 2);
+    }
+    dispatch(id);
+  }
+
+  // はじめの板
+  async function intro() {
+    await openModal({ title: INFO.title, lines: [INFO.lead, ...howTo(rig.vr)], buttonRows: [[{ id: 'start', label: BUTTON.start }]] });
+    dispatch('start');
+  }
+
+  async function enter() {
+    startBox.hidden = true;
+    sound.unlock();
+    if (flow.state !== 'intro' || modal) return; // 途中でVRを抜けて戻ったときは、そのまま続ける
+    // VRは、頭の位置が分かってから（最初のコマのあとで）立ち位置と板を決める
+    if (rig.vr) await new Promise((r) => setTimeout(r, 400));
+    rig.place(SPAWN.x, SPAWN.z, SPAWN.yawDeg);
+    intro();
+  }
+
+  btnPc.addEventListener('click', () => { rig.startDesktop(); enter(); rig.lockPointer(); });
+  btnVr.addEventListener('click', async () => {
+    try {
+      await rig.startXR();
+      enter();
+    } catch (err) {
+      startMsg.textContent = 'VRを始められませんでした。ゴーグルのブラウザで開いているか、確かめてください。';
+      console.warn('VRを始められない:', err && err.message ? err.message : err);
+    }
+  });
+  rig.onExit(() => { startBox.hidden = false; startMsg.textContent = 'VRを終えました。続けるときは、もう一度押します。'; });
+
+  // 入口：この機器でVRが使えるか
+  const xrOk = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-vr').catch(() => false));
+  btnVr.hidden = !xrOk;
+  const touchOnly = matchMedia('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches;
+  btnPc.hidden = touchOnly && !debug;
+  startMsg.textContent = xrOk
+    ? 'コントローラーを両手に持って、「VRで遊ぶ」を押します。まわりに物がない所で、立って遊びます。'
+    : touchOnly
+      ? 'この機器のブラウザは、VRに対応していません。Meta Quest などのVRゴーグルのブラウザで開いてください。'
+      : 'このブラウザは、VRに対応していません。パソコンのマウスとキーで試せます。VRで遊ぶときは、Meta Quest などのゴーグルのブラウザで開いてください。';
+
+  const resize = () => view.resize(window.innerWidth, window.innerHeight);
+  window.addEventListener('resize', resize);
+  resize();
+
+  view.setTruck({ x: truck.x, wheelDeg: truck.wheelDeg, sideBrake: false });
+  view.setFloorLayer({ offsetX: bayStopX + FLOOR_SHIFT, cells: floor.cells });
+  view.panels.board.set(boardSpec());
+
+  // コマ数を見張り、足りないときは影をやめて軽くする（一度だけ）
+  const probe = { frames: 0, sec: 0, slow: 0, fps: 0, done: false };
+  function measure(rawDt) {
+    if (probe.done || flow.state === 'intro') return;
+    probe.frames += 1; probe.sec += rawDt;
+    if (probe.sec < 2) return;
+    probe.fps = probe.frames / probe.sec;
+    probe.slow = probe.fps < (rig.vr ? 50 : 24) ? probe.slow + 1 : 0;
+    probe.frames = 0; probe.sec = 0;
+    if (probe.slow >= 2) { probe.done = true; view.setQuality('low'); }
+  }
+
+  if (debug) {
+    window.__vr = {
+      flow, truck, sides, floor, inspect, rig, view, sound, click, spots,
+      get level() { return level; }, set level(n) { level = n; },
+      get busy() { return busy; }, get modal() { return modal ? view.panels.modal.spec : null; },
+      get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
+      get spraying() { return spraying; }, get bayStopX() { return bayStopX; },
+      head: () => { const h = head(); return { x: h.pos.x, y: h.pos.y, z: h.pos.z, dx: h.dir.x, dy: h.dir.y, dz: h.dir.z }; },
+      seen: seenNow,
+      loaded: assets.loaded, mud: assets.mudMeshes,
+    };
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const rawDt = Math.max(0, (now - last) / 1000);
+    const dt = Math.min(rawDt, 0.1);
+    last = now;
+    const inp = rig.update();
+    const aim = rig.aim();
+
+    // 板を指しているか。指している間は、引き金は「押す」
+    const ui = rig.mode === 'none' ? null : view.pointAt(aim.origin, aim.dir);
+    view.panels.board.hover(ui && ui.panel === 'board' ? ui.id : null);
+    view.panels.modal.hover(ui && ui.panel === 'modal' ? ui.id : null);
+    view.setPointer(ui ? ui.point : null, ui && aim.hand ? aim.origin : null);
+    if (inp.triggerDown && ui && ui.id) click(ui.panel, ui.id);
+
+    // ガンの切り替え（進行とは別。いつでも受ける）
+    if (inp.nozzleSet) level = inp.nozzleSet;
+    if (inp.nozzleStep) level = Math.min(NOZZLE.length, Math.max(1, level + inp.nozzleStep));
+
+    const hidden = document.hidden && !rig.vr;
+    const paused = hidden || !!modal || rig.mode === 'none';
+    spraying = false;
+    if (!paused) {
+      measure(rawDt);
+      const s = flow.state;
+      if (s !== 'intro' && s !== 'result') elapsed += dt;
+      if (notice) { notice.left -= dt; if (notice.left <= 0) notice = null; }
+
+      // 歩く・向きを変える
+      if (inp.turn) rig.turnBy(inp.turn);
+      if (inp.moveX || inp.moveZ) {
+        const p = head().pos;
+        const next = step({ x: p.x, z: p.z }, { x: p.x + inp.moveX * WALK_SPEED * dt, z: p.z + inp.moveZ * WALK_SPEED * dt }, truck.x);
+        rig.shift(next.x - p.x, next.z - p.z);
+      }
+
+      for (const ev of truck.update(dt)) {
+        if (ev === 'stopped') {
+          if (flow.state === 'stopping') bayStopX = truck.x;
+          dispatch('truck:stopped');
+        } else if (ev === 'overrun') {
+          dispatch('truck:overrun');
+        } else if (ev === 'exited') {
+          if (exitWaiter) { const r = exitWaiter; exitWaiter = null; r(); }
+          else dispatch('anim:done');
+        }
+      }
+      sides.setRotation(truck.wheelDeg);
+
+      // 動いている車に近づいたら間違い
+      const h = head();
+      if (!busy && !truck.sideBrake && LIVE_STATES.includes(flow.state) && inDanger(h.pos.x, h.pos.z, truck.x)) dispatch('danger');
+
+      // 水：板を指していないときに引き金を引くと出る
+      if (inp.trigger && !ui && flow.state !== 'intro' && flow.state !== 'result') {
+        spraying = true;
+        const jet = view.castJet(aim.origin, aim.dir, level);
+        for (const id of jet.ids) sides.spray(id, dt, jet.jet.pressure);
+        // 床：車が洗浄場に止まってから（泥の範囲の位置が決まってから）流せる
+        if (jet.floor && FLOOR_STATES.includes(flow.state)) {
+          const push = jet.jet.floorPush * drainPush(aim.dir.x, aim.dir.z);
+          if (push > 0) floor.sprayAt(jet.floor.x, jet.floor.z, dt, { reach: jet.jet.floorReach, push });
+        }
+        view.showJet(rig.tip(view.GUN_LENGTH), jet.target, jet.jet.radius);
+      } else {
+        view.hideJet();
+      }
+
+      // ④ 目で確認：出てきた所を洗う場面で、タイヤを近くで見る
+      if (flow.state === 'wash2') {
+        for (const id of inspect.look(h.pos, h.dir, truck.x, dt)) { view.setWheelMark(id, true); sound.play('click'); }
+      }
+
+      if (sides.consumeChanged()) syncMud();
+      // タイヤから落ちた泥は、そのタイヤの真下の床にたまる
+      const fell = sides.takeDropped();
+      for (const [side, z] of [['near', DROP_Z], ['far', -DROP_Z]]) {
+        for (const [wheel, amount] of Object.entries(fell[side])) {
+          if (amount > 0) floor.deposit(truck.x + AXLE_X[wheel] - (bayStopX + FLOOR_SHIFT), z, amount * DROP_SCALE);
+        }
+      }
+      view.setFloorLayer({ offsetX: bayStopX + FLOOR_SHIFT, cells: floor.cells });
+      if (flow.state === 'floor' && !floorDone && floor.remaining() === 0) {
+        floorDone = true;
+        setTimeout(() => dispatch('floor:clean'), 1300);
+      }
+
+      const showLine = ['wash1', 'moving', 'short'].includes(flow.state);
+      view.setStopLine(showLine ? bayStopX + BUMPER_AHEAD + STOP_LINE_ADVANCE : null);
+      view.setTruck({ x: truck.x, wheelDeg: truck.wheelDeg, sideBrake: truck.sideBrake });
+      sound.engine(truck.speed, truck.x < 17 && !['intro', 'floor', 'result'].includes(flow.state));
+      view.update(dt);
+    } else {
+      view.hideJet();
+      view.update(0);
+    }
+    sound.spray(spraying, level);
+    view.panels.board.set(boardSpec());
+    view.render();
+  }
+  view.renderer.setAnimationLoop(frame);
+}
+
+boot();

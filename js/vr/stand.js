@@ -1,0 +1,65 @@
+// 立ち位置の決まり。画面を持たない。
+// x は車の進む向き、z は車の横（+z が運転席の側・排水溝の側）。tx は車の位置。
+
+import { AXLE_X, WHEEL_RADIUS } from '../truck.js';
+
+export const TRUCK_BOX = { front: 3.7, rear: 3.7, half: 1.3 }; // 車の外形（車の位置から前・後ろ・横）
+export const NEAR_M = 1.2;      // 動いている車に、これより近づいたら間違い
+export const SIGNAL_M = 2.0;    // 合図は、車からこれだけ離れて出す（スマホ版の合図の位置は2.4m、洗う位置は1.7m）
+export const PATH_M = 6;        // 車の前、これ以内の進路に入ったら間違い
+export const PATH_HALF = 1.6;   // 進路の幅（片側）
+export const SEEN_AHEAD = 1.5;  // 車の位置からこれより前にいれば、運転手から見える（運転席は +2.5）
+export const BODY = 0.35;       // 自分の体の幅（半分）
+export const AREA = { x0: -11.5, x1: 9.0, z0: -5.9, z1: 6.3 };  // 歩ける範囲（仮囲い・門の内側）
+export const SPAWN = { x: 7.6, z: 3.7, yawDeg: 90 };             // 合図の位置（車の前方、進路の外）。入ってくる車のほうを向く
+export const BLOCKS = [{ x0: -9.9, x1: -6.8, z0: 3.1, z1: 4.7 }]; // 高圧洗浄機と水タンク
+
+// 車の外形までの距離（車の中は0）
+export function distToTruck(px, pz, tx) {
+  const dx = Math.max(0, px - tx - TRUCK_BOX.front, tx - TRUCK_BOX.rear - px);
+  const dz = Math.max(0, Math.abs(pz) - TRUCK_BOX.half);
+  return Math.hypot(dx, dz);
+}
+
+// 車の前の進路の中か
+export function inPath(px, pz, tx) {
+  const ahead = px - (tx + TRUCK_BOX.front);
+  return px > tx && ahead < PATH_M && Math.abs(pz) < PATH_HALF;
+}
+
+// 動いている車に対して、いてはいけない所か
+export function inDanger(px, pz, tx) {
+  return distToTruck(px, pz, tx) < NEAR_M || inPath(px, pz, tx);
+}
+
+// 合図が運転手に見えるか：車から離れていて、運転席より前にいる
+export function seenByDriver(px, pz, tx) {
+  return px - tx >= SEEN_AHEAD && distToTruck(px, pz, tx) >= SIGNAL_M && !inPath(px, pz, tx);
+}
+
+function blocked(x, z, tx) {
+  if (tx !== null && x > tx - TRUCK_BOX.rear - BODY && x < tx + TRUCK_BOX.front + BODY && Math.abs(z) < TRUCK_BOX.half + BODY) return true;
+  for (const b of BLOCKS) if (x > b.x0 - BODY && x < b.x1 + BODY && z > b.z0 - BODY && z < b.z1 + BODY) return true;
+  return false;
+}
+
+// from から to へ歩く。通れない所へは入らない（横と前後を別々に試すので、壁に沿って進める）。
+// tx：車の位置。車がいないときは null
+export function step(from, to, tx) {
+  const clampX = (x) => Math.min(AREA.x1, Math.max(AREA.x0, x));
+  const clampZ = (z) => Math.min(AREA.z1, Math.max(AREA.z0, z));
+  let x = clampX(to.x);
+  if (blocked(x, from.z, tx)) x = from.x;
+  let z = clampZ(to.z);
+  if (blocked(x, z, tx)) z = from.z;
+  return { x, z };
+}
+
+// タイヤ6本の位置（車の位置を0としたとき）。目で確認するときの的
+export function wheelSpots() {
+  const out = [];
+  for (const [side, sign] of [['near', 1], ['far', -1]]) {
+    for (const [name, x] of Object.entries(AXLE_X)) out.push({ id: `${side}:${name}`, side, wheel: name, x, y: WHEEL_RADIUS, z: sign * 1.2 });
+  }
+  return out;
+}

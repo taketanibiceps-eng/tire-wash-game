@@ -60,7 +60,7 @@ function mudMaterial(color = COLOR.mud) {
   return new THREE.MeshLambertMaterial({ color, map: mudTexture(), transparent: true, side: THREE.DoubleSide });
 }
 
-// タイヤ1本ぶん。手前側（muddy）には泥の区画を付ける
+// タイヤ1本ぶん。muddy：泥の区画を付ける（true＝手前の面、'far'＝反対の面。VR版だけが使い、名前の頭に far: が付く）
 // model：Blender で作ったタイヤがあればそれを使う。無ければ円柱の仮の形
 function buildWheel(name, { dual, muddy, model }, mudMeshes) {
   const group = new THREE.Group();
@@ -87,6 +87,11 @@ function buildWheel(name, { dual, muddy, model }, mudMeshes) {
   }
 
   if (muddy) {
+    const prefix = muddy === 'far' ? 'far:' : '';
+    // 反対の面の泥は、手前の面と同じ形を奥行きだけ裏返して付ける
+    const holder = new THREE.Group();
+    if (muddy === 'far') holder.scale.z = -1;
+    group.add(holder);
     const z = face + 0.03;
     for (let s = 0; s < 12; s++) {
       const start = s * SECTOR_DEG * DEG;
@@ -96,22 +101,22 @@ function buildWheel(name, { dual, muddy, model }, mudMeshes) {
       // 円柱の角度は y 軸まわり（0度が奥行き側）。軸を奥行き方向へ倒すと90度ずれるので足しておく
       const band = new THREE.CylinderGeometry(R + 0.02, R + 0.02, face * 2 + 0.04, 4, 1, true, start + Math.PI / 2, len).rotateX(Math.PI / 2);
       const part = new THREE.Mesh(mergeGeometries([side, band], false), mudMaterial());
-      part.userData.zoneId = `${name}_t${s}`;
-      group.add(part);
-      mudMeshes.set(`${name}_t${s}`, part);
+      part.userData.zoneId = `${prefix}${name}_t${s}`;
+      holder.add(part);
+      mudMeshes.set(`${prefix}${name}_t${s}`, part);
     }
     // 前輪はホイール全体（半径0.3）。後輪は外側をすき間の泥が受け持つので中心だけ
     const hubMud = new THREE.Mesh(new THREE.CircleGeometry(dual ? 0.2 : 0.3, 20), mudMaterial());
     hubMud.position.z = z + 0.03;
-    hubMud.userData.zoneId = `${name}_hub`;
-    group.add(hubMud);
-    mudMeshes.set(`${name}_hub`, hubMud);
+    hubMud.userData.zoneId = `${prefix}${name}_hub`;
+    holder.add(hubMud);
+    mudMeshes.set(`${prefix}${name}_hub`, hubMud);
     if (dual) {
       const gap = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.34, 20, 1), mudMaterial(COLOR.mudDark));
       gap.position.z = z + 0.005;
-      gap.userData.zoneId = `${name}_gap`;
-      group.add(gap);
-      mudMeshes.set(`${name}_gap`, gap);
+      gap.userData.zoneId = `${prefix}${name}_gap`;
+      holder.add(gap);
+      mudMeshes.set(`${prefix}${name}_gap`, gap);
     }
   }
   return group;
@@ -160,7 +165,7 @@ async function loadTruckModel() {
   }
 }
 
-function buildTruck(mudMeshes, model, people) {
+function buildTruck(mudMeshes, model, people, farMud = false) {
   const root = new THREE.Group();
   if (model) {
     model.body.position.set(0, 0, 0);
@@ -211,7 +216,7 @@ function buildTruck(mudMeshes, model, people) {
     const near = buildWheel(name, { dual, muddy: true, model: model && model.wheels[`${name}_near`] }, mudMeshes);
     near.position.set(x, WHEEL_RADIUS, dual ? 0.82 : 1.0);
     root.add(near);
-    const far = buildWheel(name, { dual, muddy: false, model: model && model.wheels[`${name}_far`] }, mudMeshes);
+    const far = buildWheel(name, { dual, muddy: farMud ? 'far' : false, model: model && model.wheels[`${name}_far`] }, mudMeshes);
     far.position.set(x, WHEEL_RADIUS, dual ? -0.82 : -1.0);
     root.add(far);
     wheels[name] = near;
@@ -229,6 +234,13 @@ function buildTruck(mudMeshes, model, people) {
     house.userData.zoneId = `${name}_house`;
     root.add(house);
     mudMeshes.set(`${name}_house`, house);
+    if (farMud) {
+      const houseFar = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.74, 14, 1, 15 * DEG, 150 * DEG), mudMaterial());
+      houseFar.position.set(x, WHEEL_RADIUS, -(faceZ + 0.01));
+      houseFar.userData.zoneId = `far:${name}_house`;
+      root.add(houseFar);
+      mudMeshes.set(`far:${name}_house`, houseFar);
+    }
   }
   return { root, wheels, driver, sideBrakeLamp, modelLoaded: !!model };
 }
@@ -264,11 +276,12 @@ function buildPerson({ body, vest, helmet }) {
   return { root, arm, hand };
 }
 
-export async function loadAssets() {
+// farMud：反対の面のタイヤにも泥を付ける（VR版）
+export async function loadAssets({ farMud = false } = {}) {
   const mudMeshes = new Map();
   const [truckModel, people, site] = await Promise.all([loadTruckModel(), tryLoadGlb('people'), tryLoadGlb('site')]);
   if (people) people.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  const truck = buildTruck(mudMeshes, truckModel, people);
+  const truck = buildTruck(mudMeshes, truckModel, people, farMud);
 
   let player = null;
   const worker = personFromModel(people, 'Worker');

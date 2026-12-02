@@ -23,12 +23,13 @@ export function floorLeftover(floor) {
 }
 
 // seconds：かかった秒、mistakes：間違いの回数、tireLeft・floorLeft：洗い残し（0〜1）
-export function score({ seconds, mistakes, tireLeft, floorLeft }) {
+// timeFull・timeZero：時間の点の基準（秒）。VR版は歩く分・6本分だけ長いので、別の値を渡す
+export function score({ seconds, mistakes, tireLeft, floorLeft, timeFull = TIME_FULL, timeZero = TIME_ZERO }) {
   const penaltySeconds = mistakes * PENALTY_PER_MISTAKE;
   const total = seconds + penaltySeconds;
   const left = TIRE_WEIGHT * tireLeft + (1 - TIRE_WEIGHT) * floorLeft;
   const cleanPoints = CLEAN_MAX * (1 - left) * (1 - left);
-  const timePoints = TIME_MAX * Math.min(1, Math.max(0, (TIME_ZERO - total) / (TIME_ZERO - TIME_FULL)));
+  const timePoints = TIME_MAX * Math.min(1, Math.max(0, (timeZero - total) / (timeZero - timeFull)));
   const points = Math.round(cleanPoints + timePoints);
   let rank = 'E';
   if (points >= 92 && left <= 0.02) rank = 'S';       // S は、ほぼ洗い残しなしが条件
