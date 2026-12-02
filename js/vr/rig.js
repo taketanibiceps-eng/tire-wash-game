@@ -7,6 +7,7 @@ const DEAD = 0.15;        // スティックの遊び
 const SNAP_ON = 0.6;      // 向きを変える：これ以上倒したら1回
 const SNAP_OFF = 0.3;     // これより戻したら、次を受ける
 const MOUSE = 0.0022;     // マウスの速さ（ラジアン/点）
+const SPIN = 1.6;         // Q・E キーで回る速さ（ラジアン/秒）
 const DEG = Math.PI / 180;
 
 export function createRig(view, canvas) {
@@ -20,6 +21,7 @@ export function createRig(view, canvas) {
   let nozzleSet = null; let wheelStep = 0;
   let snapArmed = true; let nozArmed = true;
   let prevTrigger = false; const prevButton = { a: false, b: false };
+  let lastT = performance.now();
   let onExit = () => {};
   const v = new THREE.Vector3(); const q = new THREE.Quaternion(); const e = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -175,6 +177,10 @@ export function createRig(view, canvas) {
           yaw = Math.atan2(-dx, -dz);
           pitch = Math.atan2(dy, Math.hypot(dx, dz));
         }
+        // Q・E キーでも向きを変えられる（マウスが使いにくいとき）
+        const now = performance.now(); const dtKey = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+        const spin = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0);
+        if (spin && !auto.lookAt) yaw += spin * SPIN * dtKey;
         rig.rotation.y = yaw;
         camera.rotation.set(pitch, 0, 0);
         if (pitch > -0.3) boardYaw = yaw;

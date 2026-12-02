@@ -14,13 +14,18 @@ import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, step, wheelSpots, SPAWN } from './stand.js';
-import { STEP, BUTTON, MISTAKE, INFO, RESULT, howTo, helpFor } from './vrtext.js';
+import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, howTo, helpFor } from './vrtext.js';
+import { keyTarget, keyOf } from './keys.js';
 
 const canvas = document.getElementById('stage');
 const startBox = document.getElementById('start');
 const startMsg = document.getElementById('startMsg');
 const btnVr = document.getElementById('enterVr');
 const btnPc = document.getElementById('enterPc');
+const hudBox = document.getElementById('pcHud');
+const hudState = document.getElementById('hudState');
+const hudKeys = document.getElementById('hudKeys');
+const hudHint = document.getElementById('hudHint');
 
 const WALK_SPEED = 1.6;         // 歩く速さ（m/秒）
 const BUMPER_AHEAD = 3.6;       // 車の位置から先端（バンパー）までの長さ
@@ -78,7 +83,7 @@ async function boot() {
   // 目の前に板を出して、ボタンが押されるのを待つ
   function openModal(spec) {
     return new Promise((resolve) => {
-      modal = { resolve };
+      modal = { resolve, spec, at: performance.now() };
       view.openModal(spec);
     });
   }
@@ -221,6 +226,42 @@ async function boot() {
     dispatch(id);
   }
 
+  // パソコン：キーで、板のボタンと同じことをする
+  function pressKey(code) {
+    if (rig.mode !== 'desktop') return false;
+    const t = keyTarget(code, { board: boardSpec(), modal: modal ? modal.spec : null, modalAgeMs: modal ? performance.now() - modal.at : Infinity });
+    if (!t) return false;
+    click(t.panel, t.id);
+    return true;
+  }
+  window.addEventListener('keydown', (ev) => { if (!ev.repeat && pressKey(ev.code)) ev.preventDefault(); });
+
+  // パソコン：今の手順と操作の一覧を、画面にいつも出す（板は下を向かないと見えないので）
+  let hudKey = '';
+  const div = (cls, text) => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text; return d; };
+  function drawHud() {
+    const on = rig.mode === 'desktop';
+    hudBox.hidden = !on;
+    if (!on) return;
+    const spec = boardSpec();
+    const rows = spec.buttonRows.flat().filter((b) => keyOf(b.id));
+    const hint = modal ? PC.hintModal : (document.pointerLockElement === canvas ? '' : PC.hintLock);
+    const key = JSON.stringify([spec.title, spec.lines, rows.map((b) => [b.id, !!b.disabled]), hint]);
+    if (key === hudKey) return;
+    hudKey = key;
+    hudState.replaceChildren(div('t', spec.title), ...spec.lines.map((l) => {
+      const d = div('', typeof l === 'string' ? l : l.text);
+      if (l.color) d.style.color = l.color;
+      if (l.bold) d.style.fontWeight = 'bold';
+      return d;
+    }));
+    const list = [...PC.guide.map(([k, v]) => [k, v, false])];
+    for (const b of rows) list.push([keyOf(b.id), b.kind === 'signal' ? PC.signal(b.label) : b.label, !!b.disabled]);
+    list.push([...PC.esc, false]);
+    hudKeys.replaceChildren(...list.flatMap(([k, v, off]) => [div(off ? 'k off' : 'k', k), div(off ? 'off' : '', v)]));
+    hudHint.textContent = hint;
+  }
+
   // はじめの板
   async function intro() {
     await openModal({ title: INFO.title, lines: [INFO.lead, ...howTo(rig.vr)], buttonRows: [[{ id: 'start', label: BUTTON.start }]] });
@@ -286,7 +327,7 @@ async function boot() {
       get level() { return level; }, set level(n) { level = n; },
       get busy() { return busy; }, get modal() { return modal ? view.panels.modal.spec : null; },
       get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
-      get spraying() { return spraying; }, get bayStopX() { return bayStopX; },
+      get spraying() { return spraying; }, get bayStopX() { return bayStopX; }, pressKey,
       head: () => { const h = head(); return { x: h.pos.x, y: h.pos.y, z: h.pos.z, dx: h.dir.x, dy: h.dir.y, dz: h.dir.z }; },
       seen: seenNow,
       loaded: assets.loaded, mud: assets.mudMeshes,
@@ -307,6 +348,7 @@ async function boot() {
     view.panels.modal.hover(ui && ui.panel === 'modal' ? ui.id : null);
     view.setPointer(ui ? ui.point : null, ui && aim.hand ? aim.origin : null);
     if (inp.triggerDown && ui && ui.id) click(ui.panel, ui.id);
+    else if (inp.triggerDown && modal) pressKey('Enter'); // パソコン：文の板は、どこをクリックしても進む
 
     // ガンの切り替え（進行とは別。いつでも受ける）
     if (inp.nozzleSet) level = inp.nozzleSet;
@@ -391,6 +433,7 @@ async function boot() {
     }
     sound.spray(spraying, level);
     view.panels.board.set(boardSpec());
+    drawHud();
     view.render();
   }
   view.renderer.setAnimationLoop(frame);
