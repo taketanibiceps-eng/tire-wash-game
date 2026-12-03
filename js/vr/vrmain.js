@@ -16,7 +16,7 @@ import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, step, wheelSpots, SPAWN } from './stand.js';
 import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
-import { signalHand } from './signalhand.js';
+import { signalHand, handRaised, signalAllowed } from './signalhand.js';
 import { debugAllowed } from '../debugflag.js';
 
 const canvas = document.getElementById('stage');
@@ -67,6 +67,7 @@ async function boot() {
   let exitWaiter = null;
   let modal = null;            // 目の前に出している板（開いている間は時間を止める）
   let notice = null;           // 板に出す一言 { text, left }
+  let raised = false;          // VR：左手を上げている（上げている間だけ、合図が通る）
   let spraying = false;
   let queue = Promise.resolve();
 
@@ -106,9 +107,10 @@ async function boot() {
       else if (LIVE_STATES.includes(s)) lines.push({ text: INFO.moving, color: '#ffe07a' });
       const ok = seenNow();
       lines.push({ text: ok ? `○ ${INFO.seenOk}` : `× ${INFO.seenNg}`, color: ok ? '#9be7b0' : '#c9d2e3' });
+      if (rig.vr) lines.push({ text: raised ? `○ ${INFO.handUp}` : `× ${INFO.handDown}`, color: raised ? '#9be7b0' : '#ffe07a' });
     }
     if (s === 'wash2') lines.push(INFO.inspect(inspect.count(), inspect.total));
-    const signals = SIGNAL_STATES.includes(s) && !busy;
+    const signals = SIGNAL_STATES.includes(s) && !busy && signalAllowed(rig.mode, raised);
     const rows = [[
       { id: 'signal:stop', label: BUTTON.stop, kind: 'signal', disabled: !signals },
       { id: 'signal:forward', label: BUTTON.forward, kind: 'signal', disabled: !signals },
@@ -221,6 +223,7 @@ async function boot() {
       return;
     }
     if (busy) return;
+    if (SIGNAL_LABEL[id] && !signalAllowed(rig.mode, raised)) return;   // VR：左手を上げていない合図は、通さない
     if (SIGNAL_LABEL[id]) {
       sound.play('whistle');
       say(`合図：${SIGNAL_LABEL[id]}`, 2);
@@ -332,7 +335,7 @@ async function boot() {
       get busy() { return busy; }, get modal() { return modal ? view.panels.modal.spec : null; },
       get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
       get spraying() { return spraying; }, get bayStopX() { return bayStopX; }, pressKey,
-      get hand() { return view.hand; },
+      get hand() { return view.hand; }, get raised() { return raised; }, board: boardSpec,
       head: () => { const h = head(); return { x: h.pos.x, y: h.pos.y, z: h.pos.z, dx: h.dir.x, dy: h.dir.y, dz: h.dir.z }; },
       seen: seenNow,
       loaded: assets.loaded, mud: assets.mudMeshes,
@@ -346,6 +349,8 @@ async function boot() {
     last = now;
     const inp = rig.update();
     const aim = rig.aim();
+    const lh = rig.leftHeight();
+    raised = handRaised(lh ? lh.hand : null, lh ? lh.head : null, raised);
 
     // 板を指しているか。指している間は、引き金は「押す」
     const ui = rig.mode === 'none' ? null : view.pointAt(aim.origin, aim.dir);

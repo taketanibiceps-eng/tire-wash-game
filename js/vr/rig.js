@@ -123,6 +123,14 @@ export function createRig(view, canvas) {
       return { origin: headPos(), dir: headDir(), hand: false };
     },
 
+    // 左手と目の高さ（m）。VRで左手が見つかっているときだけ。無ければ null
+    leftHeight() {
+      const l = mode === 'xr' ? hand('left') : null;
+      if (!l || !l.grip.visible) return null;
+      l.grip.updateWorldMatrix(true, false);
+      return { hand: v.setFromMatrixPosition(l.grip.matrixWorld).y, head: headPos().y };
+    },
+
     // 左手の傾き（度）。0＝まっすぐ（手の向きが水平）、マイナス＝前へ倒す、プラス＝後ろへ倒す。左手が見つからなければ null
     leftTiltDeg() {
       const l = mode === 'xr' ? hand('left') : null;
