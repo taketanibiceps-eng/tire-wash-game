@@ -237,7 +237,7 @@ async function boot() {
   }
   window.addEventListener('keydown', (ev) => { if (!ev.repeat && pressKey(ev.code)) ev.preventDefault(); });
 
-  // パソコン：今の手順と操作の一覧を、画面にいつも出す（板は下を向かないと見えないので）
+  // パソコン：今の手順と操作の一覧を、画面にいつも出す（パソコンでは、合図の板は出さない）
   let hudKey = '';
   const div = (cls, text) => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text; return d; };
   function drawHud() {

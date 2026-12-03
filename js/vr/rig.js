@@ -3,6 +3,7 @@
 
 import * as THREE from '../../vendor/three.module.min.js';
 import { levelFromTilt } from './lever.js';
+import { boardShown } from './keys.js';
 
 const DEAD = 0.15;        // スティックの遊び
 const SNAP_ON = 0.6;      // 向きを変える：これ以上倒したら1回
@@ -48,13 +49,14 @@ export function createRig(view, canvas) {
       // 板は左手の上。腕時計を見るように手を上げると、こちらを向く
       if (l) { l.grip.add(boardAnchor); boardAnchor.position.set(0.06, 0.2, -0.04); boardAnchor.rotation.set(-0.7, 0, 0); }
       gunAnchor.visible = !!r;
-      boardAnchor.visible = !!l;
+      boardAnchor.visible = boardShown(mode, !!l);
     } else {
       camera.add(gunAnchor);
       gunAnchor.position.set(0.22, -0.2, -0.3); gunAnchor.rotation.set(0.05, 0.1, 0);
       body.add(boardAnchor);
       boardAnchor.position.set(0, view.EYE - 0.52, -0.5); boardAnchor.rotation.set(-0.85, 0, 0);
-      gunAnchor.visible = boardAnchor.visible = mode === 'desktop';
+      gunAnchor.visible = mode === 'desktop';
+      boardAnchor.visible = boardShown(mode, false);      // パソコンでは、板は出さない
     }
   }
 

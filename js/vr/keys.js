@@ -9,6 +9,10 @@ const CONFIRM = ['Enter', 'NumpadEnter', 'Space'];
 
 const buttons = (spec) => (spec && spec.buttonRows ? spec.buttonRows.flat() : []);
 
+// 合図の板を出すか。パソコンでは出さない（画面をふさぐ。手順と合図は、画面の左の一覧とキーで足りる）。
+// VRでは、左手のコントローラーが見つかっている間だけ出す（合図のボタンは、板にしか無い）
+export function boardShown(mode, hasLeftHand) { return mode === 'xr' && !!hasLeftHand; }
+
 // そのボタンのキーの字。キーが無いボタンは null
 export function keyOf(id) { return LABEL[id] || null; }
 
