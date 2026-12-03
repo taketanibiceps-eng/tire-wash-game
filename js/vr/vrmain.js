@@ -16,6 +16,7 @@ import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, step, wheelSpots, SPAWN } from './stand.js';
 import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
+import { debugAllowed } from '../debugflag.js';
 
 const canvas = document.getElementById('stage');
 const startBox = document.getElementById('start');
@@ -53,7 +54,7 @@ async function boot() {
   const view = createVrScene(canvas, assets);
   const rig = createRig(view, canvas);
   const sound = createSound(window.AudioContext || window.webkitAudioContext || null);
-  const debug = new URLSearchParams(location.search).has('debug');
+  const debug = debugAllowed(location.search, location.hostname);
 
   let level = 3;               // ガンの段階（1＝直射 … 5＝拡散）
   let elapsed = 0;             // かかった時間（秒）

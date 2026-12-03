@@ -11,6 +11,7 @@ import { createSpray } from './spray.js';
 import { createFloor } from './floor.js';
 import { tireLeftover, floorLeftover, score, formatTime } from './score.js';
 import { createSound } from './sound.js';
+import { debugAllowed } from './debugflag.js';
 
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
@@ -253,7 +254,7 @@ async function boot() {
   window.addEventListener('resize', resize);
   resize();
 
-  if (new URLSearchParams(location.search).has('debug')) {
+  if (debugAllowed(location.search, location.hostname)) {
     window.__game = { flow, truck, mud, floor, scene, ui, spray, act, get probe() { return probe; }, get elapsed() { return elapsed; }, sound, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, modelLoaded: assets.truck.modelLoaded, loaded: assets.loaded, get busy() { return busy; } };
   }
 
