@@ -9,6 +9,7 @@ import { jetAt, ringOffsets, JET } from './jet.js';
 import { layout, hit, wrap } from './panel.js';
 import { wheelSpots, TRUCK_BOX } from './stand.js';
 import { leverDeg } from './lever.js';
+import { raiseStep, RAISE_HOLD } from './signalhand.js';
 
 const DEG = Math.PI / 180;
 const GUARD_POS = new THREE.Vector3(10.6, 0, 3.6);
@@ -202,6 +203,7 @@ export function createVrScene(canvas, assets) {
   // ガン：握り→黒い管→つなぎ目（下にグリップレバー）→銀の管（黄色の帯）→赤いノズル。gunAnchor の −Z が水の飛ぶ向き
   const gunAnchor = new THREE.Group();
   const lever = new THREE.Group();   // グリップレバー。根もとを軸に、前後へ振れる
+  const leverHand = new THREE.Group(); // レバーを握る左手（合図で手を上げている間は消す）
   const LEVER_AT = 0.385;            // 握りからレバーの根もとまで（黒い管と先の管のつなぎ目）
   const LEVER_TIP = -0.15;           // レバーの根もとから下の端まで（下向き）
   {
@@ -232,6 +234,7 @@ export function createVrScene(canvas, assets) {
     on(new THREE.CylinderGeometry(0.011, 0.011, 0.034, 8), black, 0, 0, -0.03, Math.PI / 2);          // 首
     on(new THREE.CylinderGeometry(0.0185, 0.021, 0.096, 12), black, 0, 0, -0.092, Math.PI / 2);       // 握り
     on(new THREE.CylinderGeometry(0.0235, 0.0235, 0.012, 12), black, 0, 0, LEVER_TIP + 0.006, Math.PI / 2); // 端のつば
+    const leverParts = lever.children.length;   // ここから先は、手と腕
     // 左手（軍手）：レバーを横から握る。手のひらは左、4本の指が向こう側を回り、親指が上（管に近い側）の手前を回る
     const glove = 0xe9e5d8; const gloveDark = 0xcfc9b8;
     const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), new THREE.MeshLambertMaterial({ color: glove }));
@@ -251,11 +254,41 @@ export function createVrScene(canvas, assets) {
     };
     arm(0.027, 0.055, gloveDark, 0.014);   // 軍手のそで口
     arm(0.031, 0.13, 0x1f3566, 0.062);     // 作業着のそで
+    for (const m of lever.children.slice(leverParts)) leverHand.add(m);
+    lever.add(leverHand);
     gun.add(lever);
     gun.rotation.x = -Math.PI / 2; // 部品は +Y が先。−Z へ倒す
     gunAnchor.add(gun);
   }
   scene.add(gunAnchor);
+
+  // 合図の左手（パソコン）：レバーを離して、目の左上へ上げる。手のひらは前（運転手のほう）、自分からは手の甲が見える。
+  // sigArm の原点は手首。+Y が指先、−Y へ腕が伸びる。目（camera）に付ける
+  const sigArm = new THREE.Group();
+  const sigHand = new THREE.Group();
+  {
+    const glove = 0xe9e5d8; const gloveDark = 0xcfc9b8;
+    const put = (to, geo, color, x, y, z, rz = 0) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+      m.position.set(x, y, z); m.rotation.z = rz;
+      to.add(m);
+      return m;
+    };
+    put(sigHand, new THREE.SphereGeometry(1, 14, 10), glove, 0, 0.052, 0).scale.set(0.046, 0.054, 0.019);          // 手のひら
+    const FINGER = [0.058, 0.068, 0.064, 0.05];                                                                    // 人さし指〜小指の長さ
+    for (let k = 0; k < 4; k++) {
+      put(sigHand, new THREE.CapsuleGeometry(0.0105, FINGER[k], 4, 8), k % 2 ? gloveDark : glove, 0.031 - k * 0.0207, 0.1 + FINGER[k] / 2, 0, (k - 1.5) * 0.05);
+    }
+    put(sigHand, new THREE.CapsuleGeometry(0.012, 0.046, 4, 8), glove, 0.056, 0.058, 0, -0.75);                    // 親指（体の内側＝右）
+    put(sigArm, new THREE.CylinderGeometry(0.031, 0.034, 0.06, 12), gloveDark, 0, -0.022, 0);                      // 軍手のそで口
+    put(sigArm, new THREE.CylinderGeometry(0.038, 0.05, 0.62, 12), 0x1f3566, 0, -0.36, 0);                         // 作業着のそで
+    sigArm.add(sigHand);
+  }
+  sigArm.visible = false;
+  camera.add(sigArm);
+  const ARM_DOWN = new THREE.Vector3(-0.36, -0.85, -0.5);    // 下げているとき（画面の下の外）
+  const ARM_UP = new THREE.Vector3(-0.27, 0.08, -0.62);     // 上げきったときの手首（目から見た位置）
+  let hand = { pose: null, left: 0, amount: 0 }; let handClock = 0;
 
   // 水：口から当たる範囲へ向けて、放射状に広がる筋と水滴
   const water = new THREE.Group();
@@ -358,6 +391,21 @@ export function createVrScene(canvas, assets) {
 
     // バーの絵を、今の段（1＝直射 … 5＝拡散）の傾きにする
     setLever(level) { lever.rotation.x = leverDeg(level) * Math.PI / 180; },
+    // 合図の左手を上げる（パソコン）。pose：'stop'｜'forward'｜'done'
+    raiseHand(pose) { hand = { pose, left: RAISE_HOLD, amount: hand.pose ? hand.amount : 0 }; },
+    get hand() { return { pose: hand.pose, amount: hand.amount, onLever: leverHand.visible }; },
+    // 合図の左手を進める（文の板が出ている間も動かす）。上げている間は、レバーの手を消す。「少し前へ」は手招き
+    stepHand(dt) {
+      handClock += dt;
+      hand = raiseStep(hand, dt);
+      sigArm.visible = !!hand.pose;
+      leverHand.visible = !hand.pose;
+      if (!hand.pose) return;
+      const a = hand.amount * hand.amount * (3 - 2 * hand.amount);
+      sigArm.position.lerpVectors(ARM_DOWN, ARM_UP, a);
+      sigArm.rotation.set(0.12, 0, -0.2);
+      sigHand.rotation.x = hand.pose === 'forward' ? 0.55 + 0.5 * Math.sin(handClock * 9) : 0;
+    },
     leverRad: () => lever.rotation.x,
     lever,
     // 確認用：ハンドルの下の端と根もとの位置（ガンの中での座標。−Z が先、−Y が下）

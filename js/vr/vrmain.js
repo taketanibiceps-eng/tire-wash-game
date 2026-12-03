@@ -16,6 +16,7 @@ import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, step, wheelSpots, SPAWN } from './stand.js';
 import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
+import { signalHand } from './signalhand.js';
 import { debugAllowed } from '../debugflag.js';
 
 const canvas = document.getElementById('stage');
@@ -223,6 +224,8 @@ async function boot() {
     if (SIGNAL_LABEL[id]) {
       sound.play('whistle');
       say(`合図：${SIGNAL_LABEL[id]}`, 2);
+      const pose = signalHand(rig.mode, id);   // 合図は、左手を上げて運転手に見せる
+      if (pose) view.raiseHand(pose);
     }
     dispatch(id);
   }
@@ -329,6 +332,7 @@ async function boot() {
       get busy() { return busy; }, get modal() { return modal ? view.panels.modal.spec : null; },
       get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
       get spraying() { return spraying; }, get bayStopX() { return bayStopX; }, pressKey,
+      get hand() { return view.hand; },
       head: () => { const h = head(); return { x: h.pos.x, y: h.pos.y, z: h.pos.z, dx: h.dir.x, dy: h.dir.y, dz: h.dir.z }; },
       seen: seenNow,
       loaded: assets.loaded, mud: assets.mudMeshes,
@@ -433,6 +437,7 @@ async function boot() {
       view.hideJet();
       view.update(0);
     }
+    view.stepHand(hidden ? 0 : dt);
     sound.spray(spraying, level);
     view.panels.board.set(boardSpec());
     drawHud();
