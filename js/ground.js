@@ -4,6 +4,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { soilTexture, asphaltTexture, concreteTexture, labelPlane } from './textures.js';
+import { MOUND } from './sitelayout.js';
 
 const DRAIN_Z = 2.3;             // 排水溝のふたの中心
 const BAY_X0 = -8.9;             // 敷鉄板の左端
@@ -144,7 +145,7 @@ function buildFromModels(g, site) {
 
   // 盛土と遠景
   addAll(g, [
-    place(site, 'SoilMound', -16.5, 0, -1.6, 0.3),
+    place(site, 'SoilMound', MOUND.x, 0, MOUND.z, MOUND.rotY, MOUND.scale),
     place(site, 'BuildingA', -40, 0, -105, 0.1), place(site, 'BuildingB', 6, 0, -92, -0.06), place(site, 'BuildingC', 46, 0, -70, 0.12),
     place(site, 'BuildingB', -84, 0, -112, 0.25), place(site, 'BuildingA', 80, 0, -125, -0.15),
     place(site, 'TowerCrane', -14, 0, -135, 0.6),
@@ -154,8 +155,9 @@ function buildFromModels(g, site) {
 // 部品が読めなかったときの、箱だけの仮の形
 function buildFallback(g, makeLabel) {
   buildTerrain(g);
-  const mound = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), lambert(0x80603a));
-  mound.scale.set(1.5, 0.6, 1.2); mound.position.set(-14, 0, -5); g.add(mound);
+  const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), lambert(0x80603a));
+  mound.scale.set((MOUND.long / 2) * MOUND.scale, 2.4 * MOUND.scale, (MOUND.short / 2) * MOUND.scale);
+  mound.position.set(MOUND.x, 0, MOUND.z); mound.rotation.y = MOUND.rotY; g.add(mound);
   g.add(box(18.5, 0.08, 4.6, lambert(0x8d949c), 0.25, 0.04, -0.23));
   for (let x = -8.6; x <= 9.2; x += 1.52) g.add(box(0.03, 0.085, 4.6, lambert(0x767c84), x, 0.04, -0.23));
   g.add(box(18.5, 0.09, 0.5, lambert(0x3c4046), 0.25, 0.04, DRAIN_Z));
