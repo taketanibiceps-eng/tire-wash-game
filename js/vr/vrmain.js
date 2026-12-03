@@ -13,7 +13,7 @@ import { createVrFlow } from './vrflow.js';
 import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
-import { inDanger, seenByDriver, step, wheelSpots, SPAWN } from './stand.js';
+import { inDanger, seenByDriver, seenForStop, step, wheelSpots, SPAWN } from './stand.js';
 import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
 import { signalHand, handRaised, signalAllowed } from './signalhand.js';
@@ -72,7 +72,12 @@ async function boot() {
   let queue = Promise.resolve();
 
   const head = () => rig.head();
-  const seenNow = () => { const p = head().pos; return seenByDriver(p.x, p.z, truck.x); };
+  let advanceFromX = 0;        // 「少し前へ」で車が動きはじめた位置
+  // 合図が運転手に見えるか。前へ出している間（止める合図）は、動きはじめたときの車の位置からも見る
+  const seenNow = () => {
+    const p = head().pos;
+    return flow.state === 'moving' ? seenForStop(p.x, p.z, truck.x, advanceFromX) : seenByDriver(p.x, p.z, truck.x);
+  };
 
   const flow = createVrFlow({
     seen: seenNow,
@@ -192,7 +197,9 @@ async function boot() {
 
   function dispatch(event) {
     const before = flow.state;
+    const beforeX = truck.x;
     const result = flow.dispatch(event);
+    if (flow.state === 'moving' && before !== 'moving') advanceFromX = beforeX;
     // 道路の泥は、間違いの文より先に見せる
     const effects = [...result.effects].sort((a, b) => (b === 'road:mud') - (a === 'road:mud'));
     if (effects.length === 0 && flow.state === before) return queue;

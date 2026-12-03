@@ -37,6 +37,13 @@ export function seenByDriver(px, pz, tx) {
   return px - tx >= SEEN_AHEAD && distToTruck(px, pz, tx) >= SIGNAL_M && !inPath(px, pz, tx);
 }
 
+// 「少し前へ」のあとの「止まれ」が、運転手に見えるか。startTx：前へ出はじめたときの車の位置。
+// 合図を出した所から動かなければ、車が前へ出たぶん、自分は運転席の横より後ろになる。
+// 運転手は止める合図を待って見ているので、出したときに見える所にいて、車に近づきすぎていなければ通す
+export function seenForStop(px, pz, tx, startTx) {
+  return seenByDriver(px, pz, tx) || (seenByDriver(px, pz, startTx) && !inDanger(px, pz, tx));
+}
+
 function blocked(x, z, tx) {
   if (tx !== null && x > tx - TRUCK_BOX.rear - BODY && x < tx + TRUCK_BOX.front + BODY && Math.abs(z) < TRUCK_BOX.half + BODY) return true;
   for (const b of BLOCKS) if (x > b.x0 - BODY && x < b.x1 + BODY && z > b.z0 - BODY && z < b.z1 + BODY) return true;
