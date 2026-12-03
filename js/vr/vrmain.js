@@ -353,6 +353,7 @@ async function boot() {
     // ガンの切り替え（進行とは別。いつでも受ける）
     if (inp.nozzleSet) level = inp.nozzleSet;
     if (inp.nozzleStep) level = Math.min(NOZZLE.length, Math.max(1, level + inp.nozzleStep));
+    view.setLever(level);
 
     const hidden = document.hidden && !rig.vr;
     const paused = hidden || !!modal || rig.mode === 'none';

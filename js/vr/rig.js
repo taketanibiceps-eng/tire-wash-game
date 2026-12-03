@@ -2,6 +2,7 @@
 // 同じ形（歩く向き・向きを変える・引き金・ガンの切り替え）にそろえて返す。進行の判断はしない。
 
 import * as THREE from '../../vendor/three.module.min.js';
+import { levelFromTilt } from './lever.js';
 
 const DEAD = 0.15;        // スティックの遊び
 const SNAP_ON = 0.6;      // 向きを変える：これ以上倒したら1回
@@ -19,8 +20,9 @@ export function createRig(view, canvas) {
   const keys = new Set();
   let mouseDown = false;
   let nozzleSet = null; let wheelStep = 0;
-  let snapArmed = true; let nozArmed = true;
-  let prevTrigger = false; const prevButton = { a: false, b: false };
+  let snapArmed = true;
+  let tiltLevel = null;              // VR：左手の傾きで決めた、ガンの段
+  let prevTrigger = false;
   let lastT = performance.now();
   let onExit = () => {};
   const v = new THREE.Vector3(); const q = new THREE.Quaternion(); const e = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -119,6 +121,15 @@ export function createRig(view, canvas) {
       return { origin: headPos(), dir: headDir(), hand: false };
     },
 
+    // 左手の傾き（度）。0＝まっすぐ（手の向きが水平）、マイナス＝前へ倒す、プラス＝後ろへ倒す。左手が見つからなければ null
+    leftTiltDeg() {
+      const l = mode === 'xr' ? hand('left') : null;
+      if (!l || !l.ray.visible) return null;
+      l.ray.updateWorldMatrix(true, false);
+      const d = new THREE.Vector3(0, 0, -1).applyQuaternion(l.ray.getWorldQuaternion(q));
+      return Math.asin(Math.max(-1, Math.min(1, d.y))) / DEG;
+    },
+
     // ガンの口の位置
     tip(length) {
       gunAnchor.updateWorldMatrix(true, false);
@@ -161,15 +172,11 @@ export function createRig(view, canvas) {
             // 向きを変える：左右へ倒すたびに30度
             if (snapArmed && Math.abs(stick[0]) > SNAP_ON) { out.turn = stick[0] > 0 ? -30 : 30; snapArmed = false; }
             if (Math.abs(stick[0]) < SNAP_OFF) snapArmed = true;
-            // ガンの切り替え：上へ倒すと直射のほうへ、下へ倒すと拡散のほうへ。A＝拡散、B＝直射
-            if (nozArmed && Math.abs(stick[1]) > 0.7 && Math.abs(stick[0]) < SNAP_ON) { out.nozzleStep = stick[1] > 0 ? 1 : -1; nozArmed = false; }
-            if (Math.abs(stick[1]) < 0.4) nozArmed = true;
-            const a = pressed(4); const b = pressed(5);
-            if (a && !prevButton.a) out.nozzleStep = 1;
-            if (b && !prevButton.b) out.nozzleStep = -1;
-            prevButton.a = a; prevButton.b = b;
           }
         }
+        // ガンの切り替え：左手（バーを握る手）を前に倒すと直射、後ろに倒すと拡散、まっすぐで中間
+        const tilt = api.leftTiltDeg();
+        if (tilt !== null) { tiltLevel = levelFromTilt(tilt, tiltLevel); out.nozzleSet = tiltLevel; }
       } else if (mode === 'desktop') {
         if (auto.lookAt) {
           const p = headPos();

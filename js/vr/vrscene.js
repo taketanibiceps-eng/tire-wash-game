@@ -8,6 +8,7 @@ import { makeLabel } from '../assets.js';
 import { jetAt, ringOffsets, JET } from './jet.js';
 import { layout, hit, wrap } from './panel.js';
 import { wheelSpots, TRUCK_BOX } from './stand.js';
+import { leverDeg } from './lever.js';
 
 const DEG = Math.PI / 180;
 const GUARD_POS = new THREE.Vector3(10.6, 0, 3.6);
@@ -200,6 +201,8 @@ export function createVrScene(canvas, assets) {
 
   // ガン：握り→黒い管→黄色い管→赤いノズル。gunAnchor の −Z が水の飛ぶ向き
   const gunAnchor = new THREE.Group();
+  const lever = new THREE.Group();   // バー。根もとを軸に、前後へ倒れる
+  const LEVER_AT = 0.47;             // 握りからバーの根もとまで（ガンの長さ 0.62 の先のほう）
   {
     const gun = new THREE.Group();
     const part = (geo, color, x, y, z, rx = 0) => {
@@ -216,6 +219,37 @@ export function createVrScene(canvas, assets) {
     part(new THREE.CylinderGeometry(0.017, 0.017, 0.12, 8), black, 0, 0.385, -0.075, Math.PI / 2);
     part(new THREE.CylinderGeometry(0.013, 0.013, 0.13, 8), 0xf2c21a, 0, 0.475, 0);
     part(new THREE.CylinderGeometry(0.03, 0.036, 0.085, 12), 0xd4232a, 0, 0.578, 0);
+    // 先のほうのバー（直射〜拡散の調節）と、それを握る左手。gun の中では +Y が先、+Z が上
+    part(new THREE.CylinderGeometry(0.02, 0.02, 0.03, 10), 0x6f747b, 0, LEVER_AT, 0);
+    lever.position.set(0, LEVER_AT, 0.016);
+    const on = (geo, color, x, y, z, rx = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+      m.position.set(x, y, z); m.rotation.set(rx, 0, rz);
+      lever.add(m);
+    };
+    on(new THREE.CylinderGeometry(0.008, 0.008, 0.13, 8), 0x9aa1a9, 0, 0, 0.065, Math.PI / 2);   // 軸
+    on(new THREE.CylinderGeometry(0.016, 0.016, 0.085, 10), black, 0, 0, 0.09, Math.PI / 2);     // 握り
+    on(new THREE.SphereGeometry(0.019, 10, 8), black, 0, 0, 0.137);                              // 頭
+    // 左手（軍手）：バーを横から握る。手のひらは左、4本の指が向こう側を回り、親指が手前を回る
+    const glove = 0xe9e5d8; const gloveDark = 0xcfc9b8;
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), new THREE.MeshLambertMaterial({ color: glove }));
+    palm.scale.set(0.022, 0.04, 0.045); palm.position.set(-0.03, 0, 0.088);
+    lever.add(palm);
+    const finger = new THREE.CapsuleGeometry(0.0098, 0.04, 4, 8);
+    for (let k = 0; k < 4; k++) on(finger, k % 2 ? glove : gloveDark, -0.004, 0.025, 0.058 + k * 0.0205, 0, Math.PI / 2);
+    for (let k = 0; k < 4; k++) on(new THREE.SphereGeometry(0.0105, 8, 6), glove, 0.02, 0.014, 0.058 + k * 0.0205); // 指先（手前へ回りこむ）
+    on(new THREE.CapsuleGeometry(0.0115, 0.034, 4, 8), glove, -0.002, -0.026, 0.112, 0.25, Math.PI / 2);          // 親指
+    // 手首と腕：自分の左下・手前のほうへ伸びる
+    const arm = (radius, length, color, from) => {
+      const dir = new THREE.Vector3(-0.55, -0.72, -0.42).normalize();
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.08, length, 12), new THREE.MeshLambertMaterial({ color }));
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().negate());
+      m.position.set(-0.034, -0.01, 0.084).addScaledVector(dir, from + length / 2);
+      lever.add(m);
+    };
+    arm(0.027, 0.055, gloveDark, 0.012);   // 軍手のそで口
+    arm(0.031, 0.12, 0x22407a, 0.06);      // 作業着のそで
+    gun.add(lever);
     gun.rotation.x = -Math.PI / 2; // 部品は +Y が先。−Z へ倒す
     gunAnchor.add(gun);
   }
@@ -319,6 +353,11 @@ export function createVrScene(canvas, assets) {
     },
 
     setDesktop(on) { cross.visible = on; },
+
+    // バーの絵を、今の段（1＝直射 … 5＝拡散）の傾きにする
+    setLever(level) { lever.rotation.x = leverDeg(level) * Math.PI / 180; },
+    leverRad: () => lever.rotation.x,
+    lever,
 
     setTruck({ x, wheelDeg, sideBrake }) {
       truckX = x;
