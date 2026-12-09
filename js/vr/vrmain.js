@@ -14,9 +14,10 @@ import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, seenForStop, step, wheelSpots, SPAWN } from './stand.js';
-import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, howTo, helpFor } from './vrtext.js';
+import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, CUE, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
-import { signalHand, handRaised, signalAllowed } from './signalhand.js';
+import { signalHand, signalAllowed } from './signalhand.js';
+import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
 import { debugAllowed } from '../debugflag.js';
 
 const canvas = document.getElementById('stage');
@@ -67,7 +68,9 @@ async function boot() {
   let exitWaiter = null;
   let modal = null;            // 目の前に出している板（開いている間は時間を止める）
   let notice = null;           // 板に出す一言 { text, left }
-  let raised = false;          // VR：左手を上げている（上げている間だけ、合図が通る）
+  let raised = false;          // VR：左手を上げている
+  let armed = true;            // VR：左手の合図を数えるか（文の板などの間に上げていた手は、いちど下げるまで数えない）
+  const gesture = createGesture();
   let spraying = false;
   let queue = Promise.resolve();
 
@@ -112,11 +115,12 @@ async function boot() {
       else if (LIVE_STATES.includes(s)) lines.push({ text: INFO.moving, color: '#ffe07a' });
       const ok = seenNow();
       lines.push({ text: ok ? `○ ${INFO.seenOk}` : `× ${INFO.seenNg}`, color: ok ? '#9be7b0' : '#c9d2e3' });
-      if (rig.vr) lines.push({ text: raised ? `○ ${INFO.handUp}` : `× ${INFO.handDown}`, color: raised ? '#9be7b0' : '#ffe07a' });
+      if (rig.vr) lines.push({ text: INFO.signalHow, color: '#ffe07a' });
     }
     if (s === 'wash2') lines.push(INFO.inspect(inspect.count(), inspect.total));
     const signals = SIGNAL_STATES.includes(s) && !busy && signalAllowed(rig.mode, raised);
-    const rows = [[
+    // VRでは、合図は左手の動きで出す（板に合図のボタンは無い）。パソコンは、キー（Z・X・C）
+    const rows = [rig.vr ? [] : [
       { id: 'signal:stop', label: BUTTON.stop, kind: 'signal', disabled: !signals },
       { id: 'signal:forward', label: BUTTON.forward, kind: 'signal', disabled: !signals },
       { id: 'signal:done', label: BUTTON.done, kind: 'signal', disabled: !signals },
@@ -342,7 +346,7 @@ async function boot() {
       get busy() { return busy; }, get modal() { return modal ? view.panels.modal.spec : null; },
       get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
       get spraying() { return spraying; }, get bayStopX() { return bayStopX; }, pressKey,
-      get hand() { return view.hand; }, get raised() { return raised; }, board: boardSpec,
+      get hand() { return view.hand; }, get raised() { return raised; }, get armed() { return armed; }, get cue() { return view.cue; }, board: boardSpec,
       head: () => { const h = head(); return { x: h.pos.x, y: h.pos.y, z: h.pos.z, dx: h.dir.x, dy: h.dir.y, dz: h.dir.z }; },
       seen: seenNow,
       loaded: assets.loaded, mud: assets.mudMeshes,
@@ -356,8 +360,8 @@ async function boot() {
     last = now;
     const inp = rig.update();
     const aim = rig.aim();
-    const lh = rig.leftHeight();
-    raised = handRaised(lh ? lh.hand : null, lh ? lh.head : null, raised);
+    const lh = rig.leftHand();
+    raised = lh ? inRaiseZone(lh, raised) : false;
 
     // 板を指しているか。指している間は、引き金は「押す」
     const ui = rig.mode === 'none' ? null : view.pointAt(aim.origin, aim.dir);
@@ -368,12 +372,34 @@ async function boot() {
     else if (inp.triggerDown && modal) pressKey('Enter'); // パソコン：文の板は、どこをクリックしても進む
 
     // ガンの切り替え（進行とは別。いつでも受ける）
-    if (inp.nozzleSet) level = inp.nozzleSet;
+    // 左手を上げている間（合図の間）は、傾きで切り替えない
+    if (inp.nozzleSet && !(rig.vr && raised)) level = inp.nozzleSet;
     if (inp.nozzleStep) level = Math.min(NOZZLE.length, Math.max(1, level + inp.nozzleStep));
     view.setLever(level);
 
     const hidden = document.hidden && !rig.vr;
     const paused = hidden || !!modal || rig.mode === 'none';
+
+    // VR：左手の動きで合図を出す。上げたまま止める＝「止まれ」「洗浄完了」、手招き＝「少し前へ」
+    if (rig.vr) {
+      let cue = null;
+      const active = !paused && !busy && gestureActive(flow.state);
+      if (!raised) { armed = true; gesture.reset(); }
+      else if (!active) { armed = false; gesture.reset(); }
+      else if (!armed) { cue = CUE.lower; }
+      else if (!seenNow()) { gesture.reset(); cue = CUE.unseen; }   // 見えない所では、合図にならない（間違いにも数えない）
+      else {
+        cue = gestureSignal('hold', flow.state) === 'signal:stop' ? CUE.moving : CUE.stopped;
+        const id = gestureSignal(gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg }), flow.state);
+        if (id) click('board', id);
+      }
+      view.setCue(modal ? null : notice ? notice.text : cue);
+      rig.setBoardOn(!raised);
+      view.setHandOff(raised);
+    } else {
+      view.setCue(null);
+      view.setHandOff(false);
+    }
     spraying = false;
     if (!paused) {
       measure(rawDt);

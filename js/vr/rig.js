@@ -23,6 +23,7 @@ export function createRig(view, canvas) {
   let nozzleSet = null; let wheelStep = 0;
   let snapArmed = true;
   let tiltLevel = null;              // VR：左手の傾きで決めた、ガンの段
+  let boardOn = true;                // VR：左手の板を出すか（合図で手を上げている間は消す）
   let prevTrigger = false;
   let lastT = performance.now();
   let onExit = () => {};
@@ -49,7 +50,7 @@ export function createRig(view, canvas) {
       // 板は左手の上。腕時計を見るように手を上げると、こちらを向く
       if (l) { l.grip.add(boardAnchor); boardAnchor.position.set(0.06, 0.2, -0.04); boardAnchor.rotation.set(-0.7, 0, 0); }
       gunAnchor.visible = !!r;
-      boardAnchor.visible = boardShown(mode, !!l);
+      boardAnchor.visible = boardShown(mode, !!l) && boardOn;
     } else {
       camera.add(gunAnchor);
       gunAnchor.position.set(0.22, -0.2, -0.3); gunAnchor.rotation.set(0.05, 0.1, 0);
@@ -58,6 +59,7 @@ export function createRig(view, canvas) {
       gunAnchor.visible = mode === 'desktop';
       boardAnchor.visible = boardShown(mode, false);      // パソコンでは、板は出さない
     }
+    view.setGunSign(mode === 'xr');                       // ガンの上の表示（切り替え方）は、VRだけ
   }
 
   // 頭の位置（足もとの面）と、頭の向き（水平）
@@ -123,13 +125,18 @@ export function createRig(view, canvas) {
       return { origin: headPos(), dir: headDir(), hand: false };
     },
 
-    // 左手と目の高さ（m）。VRで左手が見つかっているときだけ。無ければ null
-    leftHeight() {
+    // 左手のようす。VRで左手が見つかっているときだけ。無ければ null
+    //   dy：手の高さ − 目の高さ（m）、horiz：頭からの水平の距離（m）、
+    //   pos：手の位置（歩いても向きを変えても変わらない、体のまわりの座標）、pitchDeg：手の傾き（度）
+    leftHand() {
       const l = mode === 'xr' ? hand('left') : null;
       if (!l || !l.grip.visible) return null;
-      l.grip.updateWorldMatrix(true, false);
-      return { hand: v.setFromMatrixPosition(l.grip.matrixWorld).y, head: headPos().y };
+      const g = l.grip.position; const c = camera.position;
+      return { dy: g.y - c.y, horiz: Math.hypot(g.x - c.x, g.z - c.z), pos: { x: g.x, y: g.y, z: g.z }, pitchDeg: api.leftTiltDeg() ?? 0 };
     },
+
+    // 左手の板を出すか（合図で手を上げている間は消す。上げた板が、車をかくさないように）
+    setBoardOn(on) { if (!!on !== boardOn) { boardOn = !!on; attach(); } },
 
     // 左手の傾き（度）。0＝まっすぐ（手の向きが水平）、マイナス＝前へ倒す、プラス＝後ろへ倒す。左手が見つからなければ null
     leftTiltDeg() {

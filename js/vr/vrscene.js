@@ -10,6 +10,8 @@ import { layout, hit, wrap } from './panel.js';
 import { wheelSpots, TRUCK_BOX } from './stand.js';
 import { leverDeg } from './lever.js';
 import { raiseStep, RAISE_HOLD } from './signalhand.js';
+import { NOZZLE } from '../nozzle.js';
+import { GUN_LABEL } from './vrtext.js';
 
 const DEG = Math.PI / 180;
 const GUARD_POS = new THREE.Vector3(10.6, 0, 3.6);
@@ -111,6 +113,20 @@ function makePanel(name, { w, h, widthM, fontPx = 30 }) {
       return v.applyMatrix4(mesh.matrixWorld);
     },
   };
+}
+
+// 絵を描いて貼る、小さな板（文字だけ。押せない）。draw(ctx, w, h) で中身を描く
+function makeSign({ w, h, widthM, opacity = 1 }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(widthM, (widthM * h) / w),
+    new THREE.MeshBasicMaterial({ map: texture, fog: false, toneMapped: false, transparent: opacity < 1, opacity }));
+  return { mesh, redraw(draw) { ctx.clearRect(0, 0, w, h); draw(ctx, w, h); texture.needsUpdate = true; } };
 }
 
 export function createVrScene(canvas, assets) {
@@ -262,6 +278,63 @@ export function createVrScene(canvas, assets) {
   }
   scene.add(gunAnchor);
 
+  // ガンの上の表示（VR）：直射〜拡散の今の段と、切り替え方。ガンを見ると読める向きに立てる
+  const gunSign = makeSign({ w: 640, h: 200, widthM: 0.19 });
+  gunSign.mesh.position.set(0, 0.085, -0.2);
+  gunSign.mesh.rotation.x = -0.87;
+  gunSign.mesh.visible = false;
+  gunAnchor.add(gunSign.mesh);
+  let gunSignLevel = 0;
+  function drawGunSign(level) {
+    if (level === gunSignLevel) return;
+    gunSignLevel = level;
+    gunSign.redraw((ctx, w, h) => {
+      ctx.fillStyle = '#14254a'; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5; ctx.strokeRect(3, 3, w - 6, h - 6);
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+      ctx.font = `bold 46px ${FONT}`;
+      ctx.fillStyle = level <= 2 ? '#f6c21c' : '#ffffff'; ctx.fillText(GUN_LABEL.left, 74, 64);
+      ctx.fillStyle = level >= NOZZLE.length - 1 ? '#f6c21c' : '#ffffff'; ctx.fillText(GUN_LABEL.right, w - 74, 64);
+      const x0 = 150; const cell = (w - 300) / NOZZLE.length;
+      for (let i = 1; i <= NOZZLE.length; i++) {
+        ctx.fillStyle = i === level ? '#f6c21c' : '#3d4a6b';
+        ctx.fillRect(x0 + (i - 1) * cell + 5, 34, cell - 10, 60);
+      }
+      ctx.fillStyle = '#dfe5ec'; ctx.font = `bold 34px ${FONT}`;
+      ctx.fillText(GUN_LABEL.how, w / 2, 150, w - 30);
+    });
+  }
+
+  // 目の前の一言（VR）：合図の案内と、場面の一言。頭に付いて動く（左手の板は、手を上げると見えないため）
+  // 置き場所は、目の少し下の左寄り（右手のガンと、ガンの上の表示に重ならないように）
+  const cueSign = makeSign({ w: 1152, h: 208, widthM: 0.72, opacity: 0.93 });
+  cueSign.mesh.position.set(-0.24, -0.3, -1.1);
+  cueSign.mesh.rotation.set(-0.266, 0.2, 0);
+  cueSign.mesh.material.depthTest = false; cueSign.mesh.renderOrder = 12;
+  cueSign.mesh.visible = false;
+  camera.add(cueSign.mesh);
+  let cueText = null;
+  function drawCue(text) {
+    if (text === cueText) return;
+    cueText = text;
+    cueSign.mesh.visible = !!text;
+    if (!text) return;
+    cueSign.redraw((ctx, w, h) => {
+      ctx.fillStyle = '#14254a'; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#f6c21c'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, w - 6, h - 6);
+      let size = 84; let rows = [];     // 短い文は大きく、長い文は2行に入るまで小さく
+      for (let tries = 0; tries < 8; tries++) {
+        rows = wrap(text, Math.floor((w - 56) / size));
+        if (rows.length <= 2) break;
+        size *= 0.9;
+      }
+      ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+      ctx.font = `bold ${Math.round(size)}px ${FONT}`;
+      const lineH = size * 1.4; const top = h / 2 - (rows.length - 1) * lineH / 2;
+      rows.forEach((r, i) => ctx.fillText(r, w / 2, top + i * lineH + 2, w - 40));
+    });
+  }
+
   // 合図の左手（パソコン）：レバーを離して、目の左上へ上げる。手のひらは前（運転手のほう）、自分からは手の甲が見える。
   // sigArm の原点は手首。+Y が指先、−Y へ腕が伸びる。目（camera）に付ける
   const sigArm = new THREE.Group();
@@ -289,6 +362,7 @@ export function createVrScene(canvas, assets) {
   const ARM_DOWN = new THREE.Vector3(-0.36, -0.85, -0.5);    // 下げているとき（画面の下の外）
   const ARM_UP = new THREE.Vector3(-0.27, 0.08, -0.62);     // 上げきったときの手首（目から見た位置）
   let hand = { pose: null, left: 0, amount: 0 }; let handClock = 0;
+  let handOff = false;      // VR：自分の左手を上げている間は、レバーを握る手の絵を消す
 
   // 水：口から当たる範囲へ向けて、放射状に広がる筋と水滴
   const water = new THREE.Group();
@@ -390,7 +464,16 @@ export function createVrScene(canvas, assets) {
     setDesktop(on) { cross.visible = on; },
 
     // バーの絵を、今の段（1＝直射 … 5＝拡散）の傾きにする
-    setLever(level) { lever.rotation.x = leverDeg(level) * Math.PI / 180; },
+    setLever(level) { lever.rotation.x = leverDeg(level) * Math.PI / 180; drawGunSign(level); },
+    // VR：ガンの上の表示を出すか
+    setGunSign(on) { gunSign.mesh.visible = !!on; },
+    gunSign: gunSign.mesh,
+    // VR：目の前の一言。null で消す
+    setCue(text) { drawCue(text || null); },
+    get cue() { return cueText; },
+    cueSign: cueSign.mesh,
+    // VR：自分の左手を上げている間は、レバーを握る手の絵を消す
+    setHandOff(off) { handOff = !!off; },
     // 合図の左手を上げる（パソコン）。pose：'stop'｜'forward'｜'done'
     raiseHand(pose) { hand = { pose, left: RAISE_HOLD, amount: hand.pose ? hand.amount : 0 }; },
     get hand() { return { pose: hand.pose, amount: hand.amount, onLever: leverHand.visible }; },
@@ -399,7 +482,7 @@ export function createVrScene(canvas, assets) {
       handClock += dt;
       hand = raiseStep(hand, dt);
       sigArm.visible = !!hand.pose;
-      leverHand.visible = !hand.pose;
+      leverHand.visible = !hand.pose && !handOff;
       if (!hand.pose) return;
       const a = hand.amount * hand.amount * (3 - 2 * hand.amount);
       sigArm.position.lerpVectors(ARM_DOWN, ARM_UP, a);
