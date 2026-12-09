@@ -105,10 +105,11 @@ const STOPPED = ['wash1', 'short', 'wash2'];    // 車が止まっている場�
 
 // 左手の動きが、その場面でどの合図になるか。合図にならなければ null
 export function gestureSignal(gesture, state) {
-  if (gesture === 'hold') return MOVING.includes(state) ? 'signal:stop' : STOPPED.includes(state) ? 'signal:done' : null;
+  // 床を洗う場面（車はもういない）では、上げて止めると「洗い終わり」
+  if (gesture === 'hold') return MOVING.includes(state) ? 'signal:stop' : STOPPED.includes(state) ? 'signal:done' : state === 'floor' ? 'finish' : null;
   if (gesture === 'wave') return state === 'incoming' || STOPPED.includes(state) ? 'signal:forward' : null;
   return null;
 }
 
 // その場面で、左手の合図を受けるか
-export function gestureActive(state) { return MOVING.includes(state) || STOPPED.includes(state); }
+export function gestureActive(state) { return MOVING.includes(state) || STOPPED.includes(state) || state === 'floor'; }

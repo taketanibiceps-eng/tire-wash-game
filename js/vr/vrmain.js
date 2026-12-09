@@ -14,11 +14,12 @@ import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, seenForStop, step, wheelSpots, SPAWN } from './stand.js';
-import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, CUE, MIC, howTo, helpFor } from './vrtext.js';
+import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, CUE, MIC, ENTRY_HOW, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
 import { createListener, createVoiceGate, createHeard, wordIn, speechAvailable } from './voice.js';
+import { triggerCloses, shouldReplace } from './follow.js';
 import { debugAllowed } from '../debugflag.js';
 
 const canvas = document.getElementById('stage');
@@ -28,6 +29,7 @@ const btnVr = document.getElementById('enterVr');
 const btnPc = document.getElementById('enterPc');
 const btnMic = document.getElementById('enterMic');
 const micMsg = document.getElementById('micMsg');
+const howMsg = document.getElementById('howMsg');
 const hudBox = document.getElementById('pcHud');
 const hudState = document.getElementById('hudState');
 const hudKeys = document.getElementById('hudKeys');
@@ -79,7 +81,6 @@ async function boot() {
 
   // 声の合図：「ストップ」「やや前へ」「オーケー」。聞き取りが使えて、入口でマイクを許可したときだけ
   const gate = createVoiceGate();
-  let voiceUse = true;         // 板の「声で合図：入／切」
   let xrReady = false;         // この機器でVRが使えるか（入口の表示に使う）
   let raisedAt = -Infinity;    // 最後に左手を上げていた時刻
   let lastHeard = null;        // 最後に聞こえた文 { text, at, word }
@@ -97,11 +98,12 @@ async function boot() {
       if (state === 'blocked' && rig.vr) say(INFO.voiceOff, 8);
     },
   });
-  const voiceMode = () => rig.vr && listener.active && voiceUse;
+  const voiceMode = () => rig.vr && listener.active;
   // 入口の、声の合図の案内
   function drawMic() {
+    // 声の聞き取りが無いブラウザ（Meta Quest など）では、何も出さない。合図は左手の動きで出す
+    if (!speechAvailable(window)) { btnMic.hidden = true; micMsg.hidden = true; return; }
     micMsg.hidden = !xrReady;
-    if (!speechAvailable(window)) { btnMic.hidden = true; micMsg.textContent = MIC.none; return; }
     const st = listener.state;
     btnMic.hidden = !xrReady || st === 'on' || st === 'starting';
     micMsg.textContent = st === 'blocked' ? MIC.blocked : st === 'starting' ? MIC.starting
@@ -110,6 +112,16 @@ async function boot() {
   btnMic.addEventListener('click', () => { sound.unlock(); listener.start(); });
   let spraying = false;
   let queue = Promise.resolve();
+  let fault = null;            // 途中で起きたエラーの文（はじめの1つ）
+  function report(err) {
+    const text = String(err && err.message ? err.message : err).slice(0, 120);
+    if (fault) return;
+    fault = text;
+    startMsg.textContent = CUE.error(text);
+    console.error('VR版のエラー:', err);
+  }
+  window.addEventListener('error', (ev) => report(ev.error || ev.message));
+  window.addEventListener('unhandledrejection', (ev) => report(ev.reason));
 
   const head = () => rig.head();
   let advanceFromX = 0;        // 「少し前へ」で車が動きはじめた位置
@@ -129,10 +141,12 @@ async function boot() {
   function say(text, seconds = 6) { notice = { text, left: seconds }; }
 
   // 目の前に板を出して、ボタンが押されるのを待つ
+  // VR：板のボタンを指さなくても、右手の引き金で進める（その案内を、板の下に足す）
   function openModal(spec) {
+    const shown = rig.vr ? { ...spec, lines: [...spec.lines, { text: INFO.triggerNext, color: '#9fb0cf' }] } : spec;
     return new Promise((resolve) => {
-      modal = { resolve, spec, at: performance.now() };
-      view.openModal(spec);
+      modal = { resolve, spec: shown, at: performance.now() };
+      view.openModal(shown);
     });
   }
   function closeModal(id) {
@@ -162,7 +176,6 @@ async function boot() {
       { id: 'signal:forward', label: BUTTON.forward, kind: 'signal', disabled: !signals },
       { id: 'signal:done', label: BUTTON.done, kind: 'signal', disabled: !signals },
     ], [{ id: 'help', label: BUTTON.help, kind: 'plain' }]];
-    if (rig.vr && listener.active) rows[1].push({ id: 'voice', label: voiceUse ? BUTTON.voiceOn : BUTTON.voiceOff, kind: 'plain' });
     if (s === 'floor') rows[1].push({ id: 'finish', label: BUTTON.finish, kind: 'act' });
     return { title: STEP[s] || INFO.title, lines, buttonRows: rows };
   }
@@ -216,7 +229,7 @@ async function boot() {
         }
         break;
       case 'floor:start':
-        say('ダンプが出ました。床の泥を、排水溝へ向かって洗い流します。', 10);
+        say(rig.vr ? CUE.floorStart : 'ダンプが出ました。床の泥を、排水溝へ向かって洗い流します。', rig.vr ? 14 : 10);
         break;
       case 'result': {
         const floorLeft = floorLeftover(floor);
@@ -246,6 +259,8 @@ async function boot() {
     const effects = [...result.effects].sort((a, b) => (b === 'road:mud') - (a === 'road:mud'));
     if (effects.length === 0 && flow.state === before) return queue;
     if (flow.state !== before) {
+      // VR：はじめの説明の板は出さない。入ってくる所で、やることを目の前に出す
+      if (rig.vr && flow.state === 'incoming') say(voiceMode() ? CUE.vStart : CUE.start, 14);
       if (flow.state === 'wash1' && before === 'stopping') say('サイドブレーキが引かれました。タイヤのそばへ行って洗います。');
       if (flow.state === 'wash2') say('止まりました。出てきた泥を洗い、6本を目で確認します。');
       if (flow.state === 'short') say('まだ泥が出てきていません。もう一度「少し前へ」。');
@@ -271,8 +286,6 @@ async function boot() {
       openModal({ title: h.title || BUTTON.help, lines, buttonRows: [[{ id: 'close', label: BUTTON.close, kind: 'plain' }]] });
       return;
     }
-    // 声で合図するか、左手の動きだけにするか（声が聞き取られないときの逃げ道）
-    if (id === 'voice') { sound.play('click'); voiceUse = !voiceUse; gate.reset(); gesture.reset(); armed = false; return; }
     if (busy) return;
     if (SIGNAL_LABEL[id] && !signalAllowed(rig.mode, raised || nowSec() - raisedAt < RAISE_GRACE)) return;   // VR：左手を上げていない合図は、通さない
     if (SIGNAL_LABEL[id]) {
@@ -330,10 +343,12 @@ async function boot() {
     startBox.hidden = true;
     sound.unlock();
     if (flow.state !== 'intro' || modal) return; // 途中でVRを抜けて戻ったときは、そのまま続ける
-    // VRは、頭の位置が分かってから（最初のコマのあとで）立ち位置と板を決める
-    if (rig.vr) await new Promise((r) => setTimeout(r, 400));
+    // VRは、頭の位置が届いてから立ち位置を決める（届く前に決めると、向きと位置がずれる）
+    if (rig.vr) await rig.whenPosed(4000);
+    if (flow.state !== 'intro' || modal) return;
     rig.place(SPAWN.x, SPAWN.z, SPAWN.yawDeg);
-    intro();
+    // VR：はじめの説明の板は出さず、すぐ始める（2026-12-10 実機：板を押さないと始まらず、進まなかった）
+    if (rig.vr) dispatch('start'); else intro();
   }
 
   btnPc.addEventListener('click', () => { rig.startDesktop(); enter(); rig.lockPointer(); });
@@ -352,6 +367,8 @@ async function boot() {
   const xrOk = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-vr').catch(() => false));
   btnVr.hidden = !xrOk;
   xrReady = xrOk;
+  howMsg.textContent = ENTRY_HOW.join('\n');
+  howMsg.hidden = !xrOk;
   drawMic();
   const touchOnly = matchMedia('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches;
   btnPc.hidden = touchOnly && !debug;
@@ -412,7 +429,13 @@ async function boot() {
     view.panels.modal.hover(ui && ui.panel === 'modal' ? ui.id : null);
     view.setPointer(ui ? ui.point : null, ui && aim.hand ? aim.origin : null);
     if (inp.triggerDown && ui && ui.id) click(ui.panel, ui.id);
-    else if (inp.triggerDown && modal) pressKey('Enter'); // パソコン：文の板は、どこをクリックしても進む
+    else if (inp.triggerDown && modal && rig.vr) {
+      // VR：文の板は、どこへ向けて引き金を引いても進む（出てすぐは受けない）
+      const first = modal.spec.buttonRows.flat()[0];
+      if (first && triggerCloses(performance.now() - modal.at)) click('modal', first.id);
+    } else if (inp.triggerDown && modal) pressKey('Enter'); // パソコン：文の板は、どこをクリックしても進む
+    // VR：文の板は、どちらを向いていても頭の前に来る
+    if (rig.vr && modal && shouldReplace(view.modalOff())) view.placeModal();
 
     // ガンの切り替え（進行とは別。いつでも受ける）
     // 左手を上げている間（合図の間）は、傾きで切り替えない
@@ -427,10 +450,12 @@ async function boot() {
     // 使えないときは、左手の動きだけで（上げたまま止める＝「止まれ」「洗浄完了」、手招き＝「少し前へ」）
     if (rig.vr) {
       let cue = null;
+      let weak = false;      // 弱い案内（場面の一言があれば、そちらを出す）
       const active = !paused && !busy && gestureActive(flow.state);
+      const atFloor = flow.state === 'floor';   // 床を洗う場面：車はいない。上げて止めると「洗い終わり」
       const now = nowSec();
       if (raised) raisedAt = now;
-      if (voiceMode()) {
+      if (voiceMode() && !atFloor) {
         armed = true;
         // 手招きしているかを見る（止めただけでは、合図にしない）
         if (raised && active) gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg }); else gesture.reset();
@@ -456,15 +481,17 @@ async function boot() {
         heardWords.length = 0;
         if (!raised) { armed = true; gesture.reset(); }
         else if (!active) { armed = false; gesture.reset(); }
-        else if (!armed) { cue = CUE.lower; }
-        else if (!seenNow()) { gesture.reset(); cue = CUE.unseen; }   // 見えない所では、合図にならない（間違いにも数えない）
+        else if (!armed) { cue = CUE.lower; weak = true; }
+        else if (!atFloor && !seenNow()) { gesture.reset(); cue = CUE.unseen; }   // 見えない所では、合図にならない（間違いにも数えない）
         else {
-          cue = gestureSignal('hold', flow.state) === 'signal:stop' ? CUE.moving : CUE.stopped;
+          cue = atFloor ? CUE.floor : gestureSignal('hold', flow.state) === 'signal:stop' ? CUE.moving : CUE.stopped;
           const id = gestureSignal(gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg }), flow.state);
           if (id) click('board', id);
         }
       }
-      view.setCue(modal ? null : notice ? notice.text : cue);
+      // 左手を上げている間の合図の案内は、場面の一言より先に出す
+      const line = cue && !weak ? cue : notice ? notice.text : cue;
+      view.setCue(modal ? null : fault ? CUE.error(fault) : line);
       rig.setBoardOn(!raised);
       view.setHandOff(raised);
     } else {
@@ -520,7 +547,10 @@ async function boot() {
 
       // ④ 目で確認：出てきた所を洗う場面で、タイヤを近くで見る
       if (flow.state === 'wash2') {
-        for (const id of inspect.look(h.pos, h.dir, truck.x, dt)) { view.setWheelMark(id, true); sound.play('click'); }
+        for (const id of inspect.look(h.pos, h.dir, truck.x, dt)) {
+          view.setWheelMark(id, true); sound.play('click');
+          if (rig.vr) say(INFO.inspect(inspect.count(), inspect.total), 3);
+        }
       }
 
       if (sides.consumeChanged()) syncMud();
@@ -550,9 +580,17 @@ async function boot() {
     sound.spray(spraying, level);
     view.panels.board.set(boardSpec());
     drawHud();
+    view.stepCue(rawDt);
     view.render();
   }
-  view.renderer.setAnimationLoop(frame);
+  // 途中でこわれても、画面は出しつづけ、何が起きたかを目の前に出す（実機では、ほかに知る方法が無い）
+  function safeFrame(now) {
+    try { frame(now); } catch (err) {
+      report(err);
+      try { view.setCue(CUE.error(fault)); view.stepCue(0); view.render(); } catch { /* 絵も出せない */ }
+    }
+  }
+  view.renderer.setAnimationLoop(safeFrame);
 }
 
 boot();

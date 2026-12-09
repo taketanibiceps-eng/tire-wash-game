@@ -17,7 +17,6 @@ export const BUTTON = {
   stop: BASE_BUTTON.stop, forward: BASE_BUTTON.forward, done: BASE_BUTTON.done,
   help: BASE_BUTTON.help, finish: BASE_BUTTON.finish, start: BASE_BUTTON.start, retry: BASE_BUTTON.retry,
   ok: BASE_BUTTON.ok, close: BASE_BUTTON.close,
-  voiceOn: '声で合図：入', voiceOff: '声で合図：切',
 };
 
 const SEEN = '車から離れ、運転席より前の、運転手から見える位置で合図します。';
@@ -52,6 +51,7 @@ export const INFO = {
   voiceHow: '合図：左手を上げて、声で（ストップ／やや前へ／オーケー）',
   voiceOff: '声が使えません。合図は、左手の動き（上げて止める／手招き）で出します。',
   wheelOk: '確認',
+  triggerNext: '右手の引き金を引くと、進みます。',
 };
 
 // VR：目の前に出す一言。左手を上げている間の、合図の案内
@@ -60,7 +60,12 @@ export const CUE = {
   stopped: '手招き →「少し前へ」　上げたまま止める →「洗浄完了」',
   unseen: 'ここでは、合図が運転手に伝わりません。車から離れ、運転席より前へ出ます。',
   lower: '左手をいちど下げてから、上げ直します。',
+  start: 'ダンプが来ます。左手を肩より上に上げて、そのまま止めると「止まれ」の合図です。',
+  floor: '上げたまま止めます →「洗い終わり」',
+  floorStart: 'ダンプが出ました。床の泥を、排水溝へ向かって洗い流します。終えるときは、左手を上げて止めます。',
+  error: (text) => `エラー：${text}`,
   // 声の合図（声の聞き取りが使えるとき）
+  vStart: 'ダンプが来ます。左手を肩より上に上げて、「ストップ」と言います。',
   vMoving: '左手を上げたまま「ストップ」と言います',
   vStopped: '手招きしながら「やや前へ」　確認が済んだら「オーケー」',
   vRaise: '合図は、左手を上げて言います。',
@@ -70,13 +75,19 @@ export const CUE = {
 // 入口：声の合図の案内
 export const MIC = {
   button: '声の合図を使う（マイクを許可）',
-  none: 'このブラウザは、声の聞き取りに対応していません。合図は、左手の動きで出します。',
   idle: '声で合図するときは、先に下のボタンを押して、マイクを許可します。押さなければ、左手の動きで合図します。',
   starting: 'マイクの許可を待っています…',
   on: '声を聞いています。ためしに「ストップ」と言ってみてください。',
   blocked: '声の聞き取りが使えませんでした（マイクの許可、または通信）。合図は、左手の動きで出します。',
   heard: (text, ok) => `聞こえた言葉：「${text}」${ok ? '　→ 合図の言葉です' : ''}`,
 };
+// 入口：VRの操作（VRの中では、はじめの説明の板を出さない）
+export const ENTRY_HOW = [
+  '水を出す：右手の引き金',
+  '歩く：左のスティック　　向きを変える：右のスティックを左右',
+  '合図：左手を上げて止める＝「止まれ」「洗浄完了」　左手で手招き＝「少し前へ」',
+  '直射〜拡散：左手を前に倒す＝直射　後ろに倒す＝拡散',
+];
 // VR：ガンの上の表示（直射〜拡散の今の段と、切り替え方）
 export const GUN_LABEL = { left: '直射', right: '拡散', how: '左手を　前に倒す ◀　▶ 後ろに倒す' };
 
@@ -149,7 +160,7 @@ export function helpFor(state, { vr = true, inspected = 0, total = 6 } = {}) {
   if (state === 'floor') {
     lines.push('ダンプが出ました。床の泥を、排水溝へ向かって洗い流します。');
     lines.push('排水溝の反対側に立ち、手前から排水溝のほうへ押し流します。排水溝を背にして水をかけても、泥は流れません。');
-    lines.push('ガンを拡散にすると広く流せます。終えるときは、' + (vr ? '板の「洗い終わり」を押します。' : 'F キー（洗い終わり）を押します。'));
+    lines.push('ガンを拡散にすると広く流せます。終えるときは、' + (vr ? '左手を上げて止めます。' : 'F キー（洗い終わり）を押します。'));
   }
   return { title: STEP[state] || '', lines };
 }

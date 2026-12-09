@@ -4,6 +4,7 @@
 import * as THREE from '../../vendor/three.module.min.js';
 import { levelFromTilt } from './lever.js';
 import { boardShown } from './keys.js';
+import { createPoseGate } from './follow.js';
 
 const DEAD = 0.15;        // スティックの遊び
 const SNAP_ON = 0.6;      // 向きを変える：これ以上倒したら1回
@@ -24,6 +25,7 @@ export function createRig(view, canvas) {
   let snapArmed = true;
   let tiltLevel = null;              // VR：左手の傾きで決めた、ガンの段
   let boardOn = true;                // VR：左手の板を出すか（合図で手を上げている間は消す）
+  const poseGate = createPoseGate(); // VR：頭の位置が届いているか
   let prevTrigger = false;
   let lastT = performance.now();
   let onExit = () => {};
@@ -86,6 +88,7 @@ export function createRig(view, canvas) {
     async startXR() {
       session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
       mode = 'xr';
+      poseGate.reset();
       camera.rotation.set(0, 0, 0);
       rig.rotation.y = yaw;
       session.addEventListener('end', () => {
@@ -112,6 +115,16 @@ export function createRig(view, canvas) {
     },
 
     head: () => ({ pos: headPos(), dir: headDir() }),
+
+    // VR：頭の位置が届くまで待つ（届かない機器でも、ms たったら進む）
+    get posed() { return poseGate.ready; },
+    whenPosed(ms) {
+      return new Promise((resolve) => {
+        const t0 = performance.now();
+        const tick = () => { if (poseGate.ready || mode !== 'xr' || performance.now() - t0 > ms) resolve(poseGate.ready); else setTimeout(tick, 50); };
+        tick();
+      });
+    },
 
     // 指す線・水の出る線。VR：右手。パソコン：画面の真ん中
     aim() {
@@ -176,6 +189,9 @@ export function createRig(view, canvas) {
       let fwd = 0; let strafe = 0;
 
       if (mode === 'xr' && session) {
+        let hasPose = false;
+        try { const f = renderer.xr.getFrame(); const ref = renderer.xr.getReferenceSpace(); hasPose = !!(f && ref && f.getViewerPose(ref)); } catch { hasPose = false; }
+        poseGate.step(hasPose);
         for (const src of session.inputSources) {
           const pad = src.gamepad;
           if (!pad) continue;

@@ -12,6 +12,7 @@ import { leverDeg } from './lever.js';
 import { raiseStep, RAISE_HOLD } from './signalhand.js';
 import { NOZZLE } from '../nozzle.js';
 import { GUN_LABEL } from './vrtext.js';
+import { createFollower } from './follow.js';
 
 const DEG = Math.PI / 180;
 const GUARD_POS = new THREE.Vector3(10.6, 0, 3.6);
@@ -51,12 +52,12 @@ function makePanel(name, { w, h, widthM, fontPx = 30 }) {
     ctx.textBaseline = 'middle';
     if (L.title) {
       ctx.fillStyle = '#f6c21c'; ctx.textAlign = 'left';
-      ctx.font = `bold ${Math.round(fontPx * 1.25)}px ${FONT}`;
+      ctx.font = `bold ${Math.round(Math.min(fontPx * 1.25, 46))}px ${FONT}`;
       ctx.fillText(spec.title, L.title.x, L.title.y + L.title.h / 2, L.title.w);
     }
     // 文：折り返して上から並べる。入り切らないときは字を小さくする
     let size = fontPx; let rows = [];
-    for (let tries = 0; tries < 6; tries++) {
+    for (let tries = 0; tries < 10; tries++) {
       rows = [];
       for (const line of spec.lines || []) {
         const item = typeof line === 'string' ? { text: line } : line;
@@ -83,7 +84,7 @@ function makePanel(name, { w, h, widthM, fontPx = 30 }) {
       ctx.fillStyle = fill; round(b.x, b.y, b.w, b.h, 12); ctx.fill();
       if (hot) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 6; round(b.x, b.y, b.w, b.h, 12); ctx.stroke(); }
       ctx.fillStyle = b.disabled ? '#8b95ad' : b.kind === 'signal' || b.kind === 'plain' ? '#14254a' : '#ffffff';
-      ctx.font = `bold ${Math.round(fontPx * 1.1)}px ${FONT}`;
+      ctx.font = `bold ${Math.round(Math.min(fontPx * 1.1, 44))}px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 2, b.w - 12);
     }
@@ -305,14 +306,26 @@ export function createVrScene(canvas, assets) {
     });
   }
 
-  // 目の前の一言（VR）：合図の案内と、場面の一言。頭に付いて動く（左手の板は、手を上げると見えないため）
-  // 置き場所は、目の少し下の左寄り（右手のガンと、ガンの上の表示に重ならないように）
-  const cueSign = makeSign({ w: 1152, h: 208, widthM: 0.72, opacity: 0.93 });
-  cueSign.mesh.position.set(-0.24, -0.3, -1.1);
-  cueSign.mesh.rotation.set(-0.266, 0.2, 0);
+  // 目の前の一言（VR）：合図の案内と、場面の一言。
+  // 置き場所は、目のまん中の少し下（約15度）。頭にははり付けない：出たときに正面へ来て、
+  // そのあとは、大きく向きを変えたときだけ付いてくる（2026-12-10 実機：視野の左はしにはり付いた表示は読めない）
+  const CUE_AT = { dist: 1.15, down: 0.31, tilt: 0.26 };
+  const cueSign = makeSign({ w: 1152, h: 208, widthM: 0.8, opacity: 0.93 });
   cueSign.mesh.material.depthTest = false; cueSign.mesh.renderOrder = 12;
+  cueSign.mesh.rotation.order = 'YXZ';
   cueSign.mesh.visible = false;
-  camera.add(cueSign.mesh);
+  rig.add(cueSign.mesh);
+  const cueFollow = createFollower(0);
+  const cueEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  let cueFresh = true;
+  function stepCue(dt) {
+    if (!cueSign.mesh.visible) { cueFresh = true; return; }
+    const headDeg = cueEuler.setFromQuaternion(camera.quaternion, 'YXZ').y * 180 / Math.PI;
+    if (cueFresh) { cueFollow.set(headDeg); cueFresh = false; }
+    const yaw = cueFollow.step(headDeg, dt) * Math.PI / 180;
+    cueSign.mesh.position.set(camera.position.x - Math.sin(yaw) * CUE_AT.dist, camera.position.y - CUE_AT.down, camera.position.z - Math.cos(yaw) * CUE_AT.dist);
+    cueSign.mesh.rotation.set(-CUE_AT.tilt, yaw, 0);
+  }
   let cueText = null;
   function drawCue(text) {
     if (text === cueText) return;
@@ -387,7 +400,7 @@ export function createVrScene(canvas, assets) {
 
   // 板：左手に持つ板（board）と、目の前に出す板（modal）
   const board = makePanel('board', { w: 680, h: 600, widthM: 0.34, fontPx: 30 });
-  const modal = makePanel('modal', { w: 1100, h: 800, widthM: 1.25, fontPx: 34 });
+  const modal = makePanel('modal', { w: 1100, h: 800, widthM: 1.25, fontPx: 50 });   // 字は大きく。入り切らない文は、自動で小さくなる
   const boardAnchor = new THREE.Group();
   boardAnchor.add(board.mesh);
   scene.add(boardAnchor);
@@ -470,6 +483,7 @@ export function createVrScene(canvas, assets) {
     gunSign: gunSign.mesh,
     // VR：目の前の一言。null で消す
     setCue(text) { drawCue(text || null); },
+    stepCue,
     get cue() { return cueText; },
     cueSign: cueSign.mesh,
     // VR：自分の左手を上げている間は、レバーを握る手の絵を消す
@@ -599,6 +613,18 @@ export function createVrScene(canvas, assets) {
     // 目の前に板を出す（頭の向いている先 1.5m、目の少し下）
     openModal(spec) {
       modal.set(spec);
+      this.placeModal();
+      modal.mesh.visible = true;
+    },
+    // 文の板が、頭の向きからどれだけ外れているか（度）と、頭からの距離（m）
+    modalOff() {
+      camera.getWorldPosition(v1);
+      camera.getWorldDirection(v2);
+      const dx = modal.mesh.position.x - v1.x; const dz = modal.mesh.position.z - v1.z;
+      const a = Math.atan2(dx, dz) - Math.atan2(v2.x, v2.z);
+      return { offDeg: ((a * 180 / Math.PI + 540) % 360) - 180, dist: Math.hypot(dx, dz) };
+    },
+    placeModal() {
       camera.getWorldPosition(v1);
       camera.getWorldDirection(v2);
       v2.y = 0;
@@ -607,7 +633,6 @@ export function createVrScene(canvas, assets) {
       modal.mesh.position.copy(v1).addScaledVector(v2, 1.5);
       modal.mesh.position.y = Math.max(1.0, v1.y - 0.1);
       modal.mesh.lookAt(v1.x, modal.mesh.position.y, v1.z);
-      modal.mesh.visible = true;
     },
     closeModal() { modal.mesh.visible = false; modal.hover(null); },
 
