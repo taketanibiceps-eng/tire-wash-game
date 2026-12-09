@@ -53,11 +53,12 @@ export function createGesture() {
   let anchor = null;      // 止めている所（ここから動いたら、数え直す）
   let stillSec = 0;
   let last = null;        // 直前に出した合図。同じものを続けては出さない
+  let waveAt = null;      // 最後に「手招きしている」と見えた時刻
 
   function reset() {
     for (const a of Object.values(axes)) a.reset();
     swings = { x: [], y: [], z: [], pitch: [] };
-    clock = 0; anchor = null; stillSec = 0; last = null;
+    clock = 0; anchor = null; stillSec = 0; last = null; waveAt = null;
   }
 
   // pos：左手の位置（m。歩いても変わらない、体のまわりの座標）、pitchDeg：左手の傾き（度）
@@ -79,9 +80,9 @@ export function createGesture() {
       most = Math.max(most, swings[k].length);
     }
 
+    if (most >= GESTURE.waveSwings) waveAt = clock;
     if (last !== 'wave' && most >= GESTURE.waveSwings) {
       last = 'wave';
-      for (const k of Object.keys(swings)) swings[k] = [];
       return 'wave';
     }
     const need = last === 'wave' ? GESTURE.holdAfterWaveSec : GESTURE.holdSec;
@@ -93,7 +94,10 @@ export function createGesture() {
     return null;
   }
 
-  return { step, reset };
+  // 最後に手招きしてからの秒。上げてから手招きしていなければ Infinity（声の合図「やや前へ」に使う）
+  const waveAge = () => (waveAt === null ? Infinity : clock - waveAt);
+
+  return { step, reset, waveAge };
 }
 
 const MOVING = ['incoming', 'moving'];          // 車が動いている場面

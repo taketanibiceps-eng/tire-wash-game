@@ -14,10 +14,11 @@ import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, seenForStop, step, wheelSpots, SPAWN } from './stand.js';
-import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, CUE, howTo, helpFor } from './vrtext.js';
+import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, CUE, MIC, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
+import { createListener, createVoiceGate, createHeard, wordIn, speechAvailable } from './voice.js';
 import { debugAllowed } from '../debugflag.js';
 
 const canvas = document.getElementById('stage');
@@ -25,6 +26,8 @@ const startBox = document.getElementById('start');
 const startMsg = document.getElementById('startMsg');
 const btnVr = document.getElementById('enterVr');
 const btnPc = document.getElementById('enterPc');
+const btnMic = document.getElementById('enterMic');
+const micMsg = document.getElementById('micMsg');
 const hudBox = document.getElementById('pcHud');
 const hudState = document.getElementById('hudState');
 const hudKeys = document.getElementById('hudKeys');
@@ -42,6 +45,8 @@ const SIGNAL_STATES = ['incoming', 'stopping', 'wash1', 'moving', 'short', 'wash
 const LIVE_STATES = ['incoming', 'stopping', 'moving', 'exit']; // 車が動く場面
 const FLOOR_STATES = ['wash1', 'short', 'wash2', 'ack', 'exit', 'floor'];
 const SIGNAL_LABEL = { 'signal:stop': BUTTON.stop, 'signal:forward': BUTTON.forward, 'signal:done': BUTTON.done };
+const RAISE_GRACE = 0.8;        // 声の合図：手を下げてから、これだけの間は「上げていた」扱い（言い終わりに手が下がっても通す）
+const nowSec = () => performance.now() / 1000;
 
 async function boot() {
   if (!webglAvailable()) { startMsg.textContent = 'この機種では表示できません。'; return; }
@@ -71,6 +76,38 @@ async function boot() {
   let raised = false;          // VR：左手を上げている
   let armed = true;            // VR：左手の合図を数えるか（文の板などの間に上げていた手は、いちど下げるまで数えない）
   const gesture = createGesture();
+
+  // 声の合図：「ストップ」「やや前へ」「オーケー」。聞き取りが使えて、入口でマイクを許可したときだけ
+  const gate = createVoiceGate();
+  let voiceUse = true;         // 板の「声で合図：入／切」
+  let xrReady = false;         // この機器でVRが使えるか（入口の表示に使う）
+  let raisedAt = -Infinity;    // 最後に左手を上げていた時刻
+  let lastHeard = null;        // 最後に聞こえた文 { text, at, word }
+  const heardWords = [];       // 聞こえた合図の言葉（次のコマで、左手と合わせる）
+  const heard = createHeard(); // ひと続きの発話で、同じ言葉を2回数えない
+  const listener = createListener(window, {
+    onText({ key, texts }) {
+      const word = wordIn(texts);
+      lastHeard = { text: String(texts[0] || '').trim(), at: nowSec(), word };
+      drawMic();
+      for (const w of heard.take(key, texts)) heardWords.push(w);
+    },
+    onState(state) {
+      drawMic();
+      if (state === 'blocked' && rig.vr) say(INFO.voiceOff, 8);
+    },
+  });
+  const voiceMode = () => rig.vr && listener.active && voiceUse;
+  // 入口の、声の合図の案内
+  function drawMic() {
+    micMsg.hidden = !xrReady;
+    if (!speechAvailable(window)) { btnMic.hidden = true; micMsg.textContent = MIC.none; return; }
+    const st = listener.state;
+    btnMic.hidden = !xrReady || st === 'on' || st === 'starting';
+    micMsg.textContent = st === 'blocked' ? MIC.blocked : st === 'starting' ? MIC.starting
+      : st === 'on' ? (lastHeard ? MIC.heard(lastHeard.text, !!lastHeard.word) : MIC.on) : MIC.idle;
+  }
+  btnMic.addEventListener('click', () => { sound.unlock(); listener.start(); });
   let spraying = false;
   let queue = Promise.resolve();
 
@@ -115,7 +152,7 @@ async function boot() {
       else if (LIVE_STATES.includes(s)) lines.push({ text: INFO.moving, color: '#ffe07a' });
       const ok = seenNow();
       lines.push({ text: ok ? `○ ${INFO.seenOk}` : `× ${INFO.seenNg}`, color: ok ? '#9be7b0' : '#c9d2e3' });
-      if (rig.vr) lines.push({ text: INFO.signalHow, color: '#ffe07a' });
+      if (rig.vr) lines.push({ text: voiceMode() ? INFO.voiceHow : INFO.signalHow, color: '#ffe07a' });
     }
     if (s === 'wash2') lines.push(INFO.inspect(inspect.count(), inspect.total));
     const signals = SIGNAL_STATES.includes(s) && !busy && signalAllowed(rig.mode, raised);
@@ -125,6 +162,7 @@ async function boot() {
       { id: 'signal:forward', label: BUTTON.forward, kind: 'signal', disabled: !signals },
       { id: 'signal:done', label: BUTTON.done, kind: 'signal', disabled: !signals },
     ], [{ id: 'help', label: BUTTON.help, kind: 'plain' }]];
+    if (rig.vr && listener.active) rows[1].push({ id: 'voice', label: voiceUse ? BUTTON.voiceOn : BUTTON.voiceOff, kind: 'plain' });
     if (s === 'floor') rows[1].push({ id: 'finish', label: BUTTON.finish, kind: 'act' });
     return { title: STEP[s] || INFO.title, lines, buttonRows: rows };
   }
@@ -233,8 +271,10 @@ async function boot() {
       openModal({ title: h.title || BUTTON.help, lines, buttonRows: [[{ id: 'close', label: BUTTON.close, kind: 'plain' }]] });
       return;
     }
+    // 声で合図するか、左手の動きだけにするか（声が聞き取られないときの逃げ道）
+    if (id === 'voice') { sound.play('click'); voiceUse = !voiceUse; gate.reset(); gesture.reset(); armed = false; return; }
     if (busy) return;
-    if (SIGNAL_LABEL[id] && !signalAllowed(rig.mode, raised)) return;   // VR：左手を上げていない合図は、通さない
+    if (SIGNAL_LABEL[id] && !signalAllowed(rig.mode, raised || nowSec() - raisedAt < RAISE_GRACE)) return;   // VR：左手を上げていない合図は、通さない
     if (SIGNAL_LABEL[id]) {
       sound.play('whistle');
       say(`合図：${SIGNAL_LABEL[id]}`, 2);
@@ -282,7 +322,7 @@ async function boot() {
 
   // はじめの板
   async function intro() {
-    await openModal({ title: INFO.title, lines: [INFO.lead, ...howTo(rig.vr)], buttonRows: [[{ id: 'start', label: BUTTON.start }]] });
+    await openModal({ title: INFO.title, lines: [INFO.lead, ...howTo(rig.vr, { voice: voiceMode() })], buttonRows: [[{ id: 'start', label: BUTTON.start }]] });
     dispatch('start');
   }
 
@@ -311,6 +351,8 @@ async function boot() {
   // 入口：この機器でVRが使えるか
   const xrOk = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-vr').catch(() => false));
   btnVr.hidden = !xrOk;
+  xrReady = xrOk;
+  drawMic();
   const touchOnly = matchMedia('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches;
   btnPc.hidden = touchOnly && !debug;
   startMsg.textContent = xrOk
@@ -347,6 +389,7 @@ async function boot() {
       get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
       get spraying() { return spraying; }, get bayStopX() { return bayStopX; }, pressKey,
       get hand() { return view.hand; }, get raised() { return raised; }, get armed() { return armed; }, get cue() { return view.cue; }, board: boardSpec,
+      get voice() { return { mode: voiceMode(), state: listener.state, heard: lastHeard }; },
       head: () => { const h = head(); return { x: h.pos.x, y: h.pos.y, z: h.pos.z, dx: h.dir.x, dy: h.dir.y, dz: h.dir.z }; },
       seen: seenNow,
       loaded: assets.loaded, mud: assets.mudMeshes,
@@ -380,18 +423,46 @@ async function boot() {
     const hidden = document.hidden && !rig.vr;
     const paused = hidden || !!modal || rig.mode === 'none';
 
-    // VR：左手の動きで合図を出す。上げたまま止める＝「止まれ」「洗浄完了」、手招き＝「少し前へ」
+    // VR：合図。声が使えるときは、左手を上げて声で（「ストップ」「やや前へ」「オーケー」）。
+    // 使えないときは、左手の動きだけで（上げたまま止める＝「止まれ」「洗浄完了」、手招き＝「少し前へ」）
     if (rig.vr) {
       let cue = null;
       const active = !paused && !busy && gestureActive(flow.state);
-      if (!raised) { armed = true; gesture.reset(); }
-      else if (!active) { armed = false; gesture.reset(); }
-      else if (!armed) { cue = CUE.lower; }
-      else if (!seenNow()) { gesture.reset(); cue = CUE.unseen; }   // 見えない所では、合図にならない（間違いにも数えない）
-      else {
-        cue = gestureSignal('hold', flow.state) === 'signal:stop' ? CUE.moving : CUE.stopped;
-        const id = gestureSignal(gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg }), flow.state);
+      const now = nowSec();
+      if (raised) raisedAt = now;
+      if (voiceMode()) {
+        armed = true;
+        // 手招きしているかを見る（止めただけでは、合図にしない）
+        if (raised && active) gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg }); else gesture.reset();
+        const hand = { raised: raised || now - raisedAt < RAISE_GRACE, waveAgo: gesture.waveAge() };
+        // 運転手から見えない所で左手を上げても、合図にならない（左手の動きの合図と同じ。間違いにも数えない）
+        const unseen = active && raised && !seenNow();
+        let id = null;
+        if (active && !unseen) {
+          for (const w of heardWords) id = gate.hear(w, now, hand) || id;
+          id = id || gate.step(now, hand);
+        } else gate.reset();
+        heardWords.length = 0;
         if (id) click('board', id);
+        const hint = active ? gate.hint(now) : null;
+        if (unseen) cue = CUE.unseen;
+        else if (hint === 'raise') cue = CUE.vRaise;
+        else if (hint === 'wave') cue = CUE.vWave;
+        else if (raised && active) {
+          cue = lastHeard && !lastHeard.word && now - lastHeard.at < 2.5 ? CUE.heard(lastHeard.text)
+            : gestureSignal('hold', flow.state) === 'signal:stop' ? CUE.vMoving : CUE.vStopped;
+        }
+      } else {
+        heardWords.length = 0;
+        if (!raised) { armed = true; gesture.reset(); }
+        else if (!active) { armed = false; gesture.reset(); }
+        else if (!armed) { cue = CUE.lower; }
+        else if (!seenNow()) { gesture.reset(); cue = CUE.unseen; }   // 見えない所では、合図にならない（間違いにも数えない）
+        else {
+          cue = gestureSignal('hold', flow.state) === 'signal:stop' ? CUE.moving : CUE.stopped;
+          const id = gestureSignal(gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg }), flow.state);
+          if (id) click('board', id);
+        }
       }
       view.setCue(modal ? null : notice ? notice.text : cue);
       rig.setBoardOn(!raised);

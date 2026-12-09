@@ -17,6 +17,7 @@ export const BUTTON = {
   stop: BASE_BUTTON.stop, forward: BASE_BUTTON.forward, done: BASE_BUTTON.done,
   help: BASE_BUTTON.help, finish: BASE_BUTTON.finish, start: BASE_BUTTON.start, retry: BASE_BUTTON.retry,
   ok: BASE_BUTTON.ok, close: BASE_BUTTON.close,
+  voiceOn: '声で合図：入', voiceOff: '声で合図：切',
 };
 
 const SEEN = '車から離れ、運転席より前の、運転手から見える位置で合図します。';
@@ -48,6 +49,8 @@ export const INFO = {
   seenOk: '合図できる位置',
   seenNg: '合図は届かない位置',
   signalHow: '合図：左手を上げる（止める／手招き）',
+  voiceHow: '合図：左手を上げて、声で（ストップ／やや前へ／オーケー）',
+  voiceOff: '声が使えません。合図は、左手の動き（上げて止める／手招き）で出します。',
   wheelOk: '確認',
 };
 
@@ -57,18 +60,36 @@ export const CUE = {
   stopped: '手招き →「少し前へ」　上げたまま止める →「洗浄完了」',
   unseen: 'ここでは、合図が運転手に伝わりません。車から離れ、運転席より前へ出ます。',
   lower: '左手をいちど下げてから、上げ直します。',
+  // 声の合図（声の聞き取りが使えるとき）
+  vMoving: '左手を上げたまま「ストップ」と言います',
+  vStopped: '手招きしながら「やや前へ」　確認が済んだら「オーケー」',
+  vRaise: '合図は、左手を上げて言います。',
+  vWave: '「やや前へ」は、左手で手招きしながら言います。',
+  heard: (text) => `聞こえた言葉：「${text}」`,
+};
+// 入口：声の合図の案内
+export const MIC = {
+  button: '声の合図を使う（マイクを許可）',
+  none: 'このブラウザは、声の聞き取りに対応していません。合図は、左手の動きで出します。',
+  idle: '声で合図するときは、先に下のボタンを押して、マイクを許可します。押さなければ、左手の動きで合図します。',
+  starting: 'マイクの許可を待っています…',
+  on: '声を聞いています。ためしに「ストップ」と言ってみてください。',
+  blocked: '声の聞き取りが使えませんでした（マイクの許可、または通信）。合図は、左手の動きで出します。',
+  heard: (text, ok) => `聞こえた言葉：「${text}」${ok ? '　→ 合図の言葉です' : ''}`,
 };
 // VR：ガンの上の表示（直射〜拡散の今の段と、切り替え方）
 export const GUN_LABEL = { left: '直射', right: '拡散', how: '左手を　前に倒す ◀　▶ 後ろに倒す' };
 
 // 操作の説明（はじめの板）
-export function howTo(vr) {
+export function howTo(vr, { voice = false } = {}) {
   if (vr) {
     return [
       '歩く：左のスティック　　向きを変える：右のスティックを左右',
       '水を出す：右手のガンを向けて、引き金を引く',
       '直射〜拡散：左手を、前に倒すと直射、後ろに倒すと拡散、まっすぐで中間（ガンの上の表示で確かめます）',
-      '合図：左手を肩より上に上げます。上げたまま止めると「止まれ」「洗浄完了」、手招きすると「少し前へ」',
+      voice
+        ? '合図：左手を肩より上に上げて、声で出します。「ストップ」で止まれ、手招きしながら「やや前へ」で少し前へ、「オーケー」で洗浄完了'
+        : '合図：左手を肩より上に上げます。上げたまま止めると「止まれ」「洗浄完了」、手招きすると「少し前へ」',
     ];
   }
   return [
