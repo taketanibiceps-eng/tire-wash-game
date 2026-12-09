@@ -308,7 +308,7 @@ export function createVrScene(canvas, assets) {
 
   // 目の前の一言（VR）：合図の案内と、場面の一言。
   // 置き場所は、目のまん中の少し下（約15度）。頭にははり付けない：出たときに正面へ来て、
-  // そのあとは、大きく向きを変えたときだけ付いてくる（2026-12-10 実機：視野の左はしにはり付いた表示は読めない）
+  // そのあとは、大きく向きを変えたときだけ付いてくる（2026-12-09 実機：視野の左はしにはり付いた表示は読めない）
   const CUE_AT = { dist: 1.15, down: 0.31, tilt: 0.26 };
   const cueSign = makeSign({ w: 1152, h: 208, widthM: 0.8, opacity: 0.93 });
   cueSign.mesh.material.depthTest = false; cueSign.mesh.renderOrder = 12;

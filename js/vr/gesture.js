@@ -8,6 +8,8 @@ import { handRaised } from './signalhand.js';
 
 export const GESTURE = {
   holdSec: 0.8,            // 上げて止めてから、合図になるまで
+  waveStillSec: 0.5,       // 前へ出している間：手をこれだけ止めたら「手招きをやめた」
+  waveStopSec: 0.8,        // 同じく、止めきらなくても、最後の1振りからこれだけたったら「やめた」
   holdAfterWaveSec: 0.45,  // 手招きのあとは、これだけ止めれば「止める」（前へ出している車を、早く止められるように）
   stillM: 0.035,           // これより動いたら「止めていない」
   stillDeg: 12,
@@ -28,13 +30,16 @@ export function inRaiseZone({ dy, horiz }, was = false) {
 // 1本の軸の「振り」を数える。行って戻るたびに1回
 function swingCounter(threshold) {
   let ext = null; let dir = 0;
+  let lo = 0; let hi = 0;   // 向きが決まるまでの、動いた幅
   return {
     reset() { ext = null; dir = 0; },
     // 戻り：この値で、振りが1回数えられたか
     push(v) {
-      if (ext === null) { ext = v; return false; }
+      if (ext === null) { ext = v; lo = v; hi = v; return false; }
       if (dir === 0) {
-        if (Math.abs(v - ext) >= threshold) { dir = Math.sign(v - ext); ext = v; }
+        // はじめの向き：上げた所を真ん中に小さく振っても拾えるよう、動いた幅（行き帰り）で決める
+        lo = Math.min(lo, v); hi = Math.max(hi, v);
+        if (hi - lo >= threshold) { dir = v === hi ? 1 : -1; ext = v; }
         return false;
       }
       if ((v - ext) * dir > 0) { ext = v; return false; }
@@ -53,11 +58,12 @@ export function createGesture() {
   let anchor = null;      // 止めている所（ここから動いたら、数え直す）
   let stillSec = 0;
   let last = null;        // 直前に出した合図。同じものを続けては出さない
+  let lastSwing = 0;      // 最後に1振りを数えた時刻
 
   function reset() {
     for (const a of Object.values(axes)) a.reset();
     swings = { x: [], y: [], z: [], pitch: [] };
-    clock = 0; anchor = null; stillSec = 0; last = null;
+    clock = 0; anchor = null; stillSec = 0; last = null; lastSwing = 0;
   }
 
   // pos：左手の位置（m。歩いても変わらない、体のまわりの座標）、pitchDeg：左手の傾き（度）
@@ -74,7 +80,7 @@ export function createGesture() {
     // 振りを数える
     let most = 0;
     for (const k of Object.keys(axes)) {
-      if (axes[k].push(now[k])) swings[k].push(clock);
+      if (axes[k].push(now[k])) { swings[k].push(clock); lastSwing = clock; }
       swings[k] = swings[k].filter((t) => clock - t <= GESTURE.waveWindowSec);
       most = Math.max(most, swings[k].length);
     }
@@ -92,10 +98,13 @@ export function createGesture() {
     return null;
   }
 
-  return { step, reset };
+  // 前へ出している間、まだ手招きしているか。手を止めた（waveStillSec）か、振りが途切れた（waveStopSec）ら false
+  const waving = () => stillSec < GESTURE.waveStillSec && clock - lastSwing <= GESTURE.waveStopSec;
+
+  return { step, reset, waving };
 }
 
-const MOVING = ['incoming', 'moving'];          // 車が動いている場面
+const MOVING = ['incoming'];                    // 車が入ってくる場面（上げて止めると「止まれ」）
 const STOPPED = ['wash1', 'short', 'wash2'];    // 車が止まっている場面
 
 // 左手の動きが、その場面でどの合図になるか。合図にならなければ null
@@ -107,4 +116,4 @@ export function gestureSignal(gesture, state) {
 }
 
 // その場面で、左手の合図を受けるか
-export function gestureActive(state) { return MOVING.includes(state) || STOPPED.includes(state) || state === 'floor'; }
+export function gestureActive(state) { return MOVING.includes(state) || state === 'moving' || STOPPED.includes(state) || state === 'floor'; }

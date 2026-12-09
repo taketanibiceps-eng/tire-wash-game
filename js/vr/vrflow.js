@@ -16,8 +16,12 @@ export function createVrFlow(ctx) {
   const stay = (...effects) => ({ effects });
   const to = (state, ...effects) => ({ state, effects });
   const mistake = (code, ...effects) => ({ effects: [`mistake:${code}`, ...effects], mistake: true });
+  // 前へ出している車を止める。泥が出てきた所（90度以上）なら、洗って確認へ。手前なら「まだ」
+  const halt = () => to(ctx.advanceDeg() < ADVANCE_OK_MIN_DEG ? 'short' : 'wash2', 'driver:ack', 'truck:brake');
   // 合図は、見える所で出したときだけ通る
   const signal = (ok) => () => (ctx.seen() ? ok() : mistake('unseen'));
+  // 「洗浄完了」は、洗い残しがあっても出せる（2026-12-09）。止めない・間違いにも数えない。残した泥の分だけ、結果の点が下がる
+  const leave = signal(() => to('ack', 'driver:ack'));
   const begin = () => to('incoming', 'truck:resetIncoming', 'player:reset');
 
   const TABLE = {
@@ -37,23 +41,24 @@ export function createVrFlow(ctx) {
     wash1: {
       'signal:forward': signal(() => to('moving', 'driver:ack', 'truck:advance')),
       'signal:stop': () => mistake('alreadyStopped'),
-      'signal:done': () => mistake('contactRemains'),
+      'signal:done': leave,
     },
     moving: {
-      'signal:stop': signal(() => to(ctx.advanceDeg() < ADVANCE_OK_MIN_DEG ? 'short' : 'wash2', 'driver:ack', 'truck:brake')),
+      'signal:stop': signal(halt),
+      'wave:end': halt,     // VR：手招きをやめたら止まる。立ち位置は問わない
       'signal:done': () => mistake('wrongSignal_moving'),
       'truck:overrun': () => ({ ...mistake('stopLate', 'truck:resetBeforeAdvance'), state: 'wash1' }),
       danger: () => ({ ...mistake('nearMoving', 'truck:resetBeforeAdvance', 'player:reset'), state: 'wash1' }),
     },
     short: {
       'signal:forward': signal(() => to('moving', 'driver:ack', 'truck:advance')),
-      'signal:done': () => mistake('wrongSignal_short'),
+      'signal:done': leave,
     },
     // ③④ 出てきた所を洗い、6本を目で確認する
     wash2: {
-      'signal:done': signal(() => (ctx.inspected() ? to('ack', 'driver:ack') : mistake('skipCheck'))),
+      'signal:done': leave,
       'signal:stop': () => mistake('alreadyStopped'),
-      'signal:forward': () => mistake('wrongSignal_wash2'),
+      'signal:forward': signal(() => to('moving', 'driver:ack', 'truck:advance')),   // 止めるのが少し早かったとき、さらに前へ出せる
     },
     ack: {
       'anim:done': () => to('exit', 'guard:ok', 'truck:exit'),

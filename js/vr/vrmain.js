@@ -14,7 +14,7 @@ import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, seenForStop, step, wheelSpots, SPAWN } from './stand.js';
-import { STEP, BUTTON, MISTAKE, INFO, RESULT, PC, CUE, ENTRY_HOW, howTo, helpFor } from './vrtext.js';
+import { STEP, BUTTON, MISTAKE, NOTE, INFO, RESULT, PC, CUE, ENTRY_HOW, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
@@ -172,6 +172,8 @@ async function boot() {
         view.pose('driver', 'ack');
         sound.play('ack');
         view.bubble('driver', INFO.driverAck, 1500);
+        // 「洗浄完了」が通った：泥を残したまま出すときは、知らせる（止めない。残した分は、結果の点が下がる）
+        if (flow.state === 'ack') { const left = Math.round(sides.leftover() * 100); if (left >= 1) say(NOTE.leftover(left), 8); }
         setTimeout(() => view.pose('driver', 'idle'), 1300);
         break;
       case 'guard:ok':
@@ -310,7 +312,7 @@ async function boot() {
     if (rig.vr) await rig.whenPosed(4000);
     if (flow.state !== 'intro' || modal) return;
     rig.place(SPAWN.x, SPAWN.z, SPAWN.yawDeg);
-    // VR：はじめの説明の板は出さず、すぐ始める（2026-12-10 実機：板を押さないと始まらず、進まなかった）
+    // VR：はじめの説明の板は出さず、すぐ始める（2026-12-09 実機：板を押さないと始まらず、進まなかった）
     if (rig.vr) dispatch('start'); else intro();
   }
 
@@ -406,19 +408,31 @@ async function boot() {
     const hidden = document.hidden && !rig.vr;
     const paused = hidden || !!modal || rig.mode === 'none';
 
-    // VR：合図は、左手の動きだけで出す（上げたまま止める＝「止まれ」「洗浄完了」、手招き＝「少し前へ」）
+    // VR：合図は、左手の動きだけで出す。上げたまま止める＝「止まれ」「洗浄完了」。
+    // 手招き＝振っている間だけ前へ出て、やめる（手を止める・下げる）と止まる（2026-12-09）
     if (rig.vr) {
       let cue = null;
       let weak = false;      // 弱い案内（場面の一言があれば、そちらを出す）
       const active = !paused && !busy && gestureActive(flow.state);
       const atFloor = flow.state === 'floor';   // 床を洗う場面：車はいない。上げて止めると「洗い終わり」
-      if (!raised) { armed = true; gesture.reset(); }
+      if (flow.state === 'moving') {
+        // 前へ出している間：振っている間だけ進む。やめたら止まる。止めた手は、いちど下げるまで「洗浄完了」に数えない
+        if (!paused && !busy) {
+          if (raised) gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg });
+          if (!raised || !gesture.waving()) { armed = !raised; gesture.reset(); sound.play('whistle'); dispatch('wave:end'); }
+          else cue = CUE.waving;
+        }
+      } else if (!raised) { armed = true; gesture.reset(); }
       else if (!active) { armed = false; gesture.reset(); }
-      else if (!armed) { cue = CUE.lower; weak = true; }
       else if (!atFloor && !seenNow()) { gesture.reset(); cue = CUE.unseen; }   // 見えない所では、合図にならない（間違いにも数えない）
       else {
-        cue = atFloor ? CUE.floor : gestureSignal('hold', flow.state) === 'signal:stop' ? CUE.moving : CUE.stopped;
-        const id = gestureSignal(gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg }), flow.state);
+        // 上げたままだった手（文の板のあと・車を止めたあと）は、いちど下げるまで「止める」に数えない。手招きは、いつでも受ける
+        const stoppedCar = gestureSignal('hold', flow.state) === 'signal:done';
+        if (armed) cue = atFloor ? CUE.floor : stoppedCar ? CUE.stopped : CUE.moving;
+        else if (stoppedCar) cue = CUE.again;
+        else { cue = CUE.lower; weak = true; }
+        const g = gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg });
+        const id = g === 'hold' && !armed ? null : gestureSignal(g, flow.state);
         if (id) click('board', id);
       }
       // 左手を上げている間の合図の案内は、場面の一言より先に出す

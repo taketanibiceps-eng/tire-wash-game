@@ -10,7 +10,7 @@ const CONFIRM = ['Enter', 'NumpadEnter', 'Space'];
 const buttons = (spec) => (spec && spec.buttonRows ? spec.buttonRows.flat() : []);
 
 // 合図の板を出すか。パソコンでは出さない（画面をふさぐ。手順と合図は、画面の左の一覧とキーで足りる）。
-// VRでも出さない（2026-12-10 実機で「不要・見えにくい」。合図は左手の動き、案内は目の前の一言で足りる）
+// VRでも出さない（2026-12-09 実機で「不要・見えにくい」。合図は左手の動き、案内は目の前の一言で足りる）
 export function boardShown(mode, hasLeftHand) { return false; } // eslint-disable-line no-unused-vars
 
 // そのボタンのキーの字。キーが無いボタンは null
