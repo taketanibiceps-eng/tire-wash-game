@@ -1,7 +1,7 @@
 // 立ち位置の決まり。画面を持たない。
 // x は車の進む向き、z は車の横（+z が運転席の側・排水溝の側）。tx は車の位置。
 
-import { AXLE_X, WHEEL_RADIUS } from '../truck.js';
+
 
 export const TRUCK_BOX = { front: 3.7, rear: 3.7, half: 1.3 }; // 車の外形（車の位置から前・後ろ・横）
 export const NEAR_M = 1.2;      // 動いている車に、これより近づいたら間違い
@@ -60,13 +60,4 @@ export function step(from, to, tx) {
   let z = clampZ(to.z);
   if (blocked(x, z, tx)) z = from.z;
   return { x, z };
-}
-
-// タイヤ6本の位置（車の位置を0としたとき）。目で確認するときの的
-export function wheelSpots() {
-  const out = [];
-  for (const [side, sign] of [['near', 1], ['far', -1]]) {
-    for (const [name, x] of Object.entries(AXLE_X)) out.push({ id: `${side}:${name}`, side, wheel: name, x, y: WHEEL_RADIUS, z: sign * 1.2 });
-  }
-  return out;
 }

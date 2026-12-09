@@ -8,12 +8,11 @@ import { createSound } from '../sound.js';
 import { nozzleAt, NOZZLE } from '../nozzle.js';
 import { webglAvailable } from '../scene.js';
 import { createSides } from './sides.js';
-import { createInspect } from './inspect.js';
 import { createVrFlow } from './vrflow.js';
 import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
-import { inDanger, seenByDriver, seenForStop, step, wheelSpots, SPAWN } from './stand.js';
+import { inDanger, seenByDriver, seenForStop, step, SPAWN } from './stand.js';
 import { STEP, BUTTON, MISTAKE, NOTE, INFO, RESULT, PC, CUE, ENTRY_HOW, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
@@ -52,9 +51,7 @@ async function boot() {
   const truck = createTruck();
   const sides = createSides();
   const floor = createFloor();
-  const spots = wheelSpots();
-  const inspect = createInspect(spots);
-  const assets = await loadAssets({ farMud: true });
+  const assets = await loadAssets({ farMud: true, wideSite: true });
   const view = createVrScene(canvas, assets);
   const rig = createRig(view, canvas);
   const sound = createSound(window.AudioContext || window.webkitAudioContext || null);
@@ -96,7 +93,6 @@ async function boot() {
 
   const flow = createVrFlow({
     seen: seenNow,
-    inspected: () => inspect.done(),
     advanceDeg: () => truck.advanceDeg,
   });
 
@@ -131,7 +127,6 @@ async function boot() {
       lines.push({ text: ok ? `○ ${INFO.seenOk}` : `× ${INFO.seenNg}`, color: ok ? '#9be7b0' : '#c9d2e3' });
       if (rig.vr) lines.push({ text: INFO.signalHow, color: '#ffe07a' });
     }
-    if (s === 'wash2') lines.push(INFO.inspect(inspect.count(), inspect.total));
     const signals = SIGNAL_STATES.includes(s) && !busy && signalAllowed(rig.mode, raised);
     // VRでは、合図は左手の動きで出す（板に合図のボタンは無い）。パソコンは、キー（Z・X・C）
     const rows = [rig.vr ? [] : [
@@ -149,7 +144,7 @@ async function boot() {
       const name = effect.slice(6);
       truck.command(name);
       if (name === 'resetIncoming') {
-        sides.reset(); syncMud(); floor.reset(); inspect.reset(); view.clearWheelMarks(); floorDone = false;
+        sides.reset(); syncMud(); floor.reset(); floorDone = false;
         // はじめる／もう一度やる：時計を0に戻す（止めそこねてのやり直しでは戻さない）
         if (flow.mistakes === 0) { elapsed = 0; tireLeft = 0; view.setRoadMud(false); }
       }
@@ -227,7 +222,7 @@ async function boot() {
       // VR：はじめの説明の板は出さない。入ってくる所で、やることを目の前に出す
       if (rig.vr && flow.state === 'incoming') say(CUE.start, 14);
       if (flow.state === 'wash1' && before === 'stopping') say('サイドブレーキが引かれました。タイヤのそばへ行って洗います。');
-      if (flow.state === 'wash2') say('止まりました。出てきた泥を洗い、6本を目で確認します。');
+      if (flow.state === 'wash2') say('止まりました。出てきた泥を洗います。洗い終えたら「洗浄完了」の合図を出します。');
       if (flow.state === 'short') say('まだ泥が出てきていません。もう一度「少し前へ」。');
     }
     queue = queue.then(async () => {
@@ -246,7 +241,7 @@ async function boot() {
     if (modal) return;
     if (id === 'help') {
       sound.play('click');
-      const h = helpFor(flow.state, { vr: rig.vr, inspected: inspect.count(), total: inspect.total });
+      const h = helpFor(flow.state, { vr: rig.vr });
       const lines = h.lines.length ? h.lines : [INFO.lead];
       openModal({ title: h.title || BUTTON.help, lines, buttonRows: [[{ id: 'close', label: BUTTON.close, kind: 'plain' }]] });
       return;
@@ -363,7 +358,7 @@ async function boot() {
 
   if (debug) {
     window.__vr = {
-      flow, truck, sides, floor, inspect, rig, view, sound, click, spots,
+      flow, truck, sides, floor, rig, view, sound, click,
       get level() { return level; }, set level(n) { level = n; },
       get busy() { return busy; }, get modal() { return modal ? view.panels.modal.spec : null; },
       get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
@@ -489,14 +484,6 @@ async function boot() {
         view.showJet(rig.tip(view.GUN_LENGTH), jet.target, jet.jet.radius);
       } else {
         view.hideJet();
-      }
-
-      // ④ 目で確認：出てきた所を洗う場面で、タイヤを近くで見る
-      if (flow.state === 'wash2') {
-        for (const id of inspect.look(h.pos, h.dir, truck.x, dt)) {
-          view.setWheelMark(id, true); sound.play('click');
-          if (rig.vr) say(INFO.inspect(inspect.count(), inspect.total), 3);
-        }
       }
 
       if (sides.consumeChanged()) syncMud();

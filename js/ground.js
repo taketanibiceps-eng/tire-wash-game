@@ -4,7 +4,8 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { soilTexture, asphaltTexture, concreteTexture, labelPlane } from './textures.js';
-import { MOUND } from './sitelayout.js';
+import { MOUND, PIT } from './sitelayout.js';
+import { addWideSite } from './sitewide.js';
 
 const DRAIN_Z = 2.3;             // 排水溝のふたの中心
 const BAY_X0 = -8.9;             // 敷鉄板の左端
@@ -81,9 +82,22 @@ function addAll(group, items) {
   for (const item of items) if (item) group.add(item);
 }
 
-// 地面・道路（部品の有無によらず共通）
-function buildTerrain(g) {
-  g.add(flat(460, 460, lambert(0xffffff, { map: soilTexture(110) }), 0, 0, -70)); // 遠くの建物の足もとまで地面を広げる
+// 地面・道路（部品の有無によらず共通）。hole：地面をあけておく四角（掘削の穴）
+function buildTerrain(g, hole = null) {
+  const soil = lambert(0xffffff, { map: soilTexture(110) });
+  if (!hole) {
+    g.add(flat(460, 460, soil, 0, 0, -70)); // 遠くの建物の足もとまで地面を広げる
+  } else {
+    // 穴のまわりを4枚で囲む。土の模様は、1枚のときと同じ並びにする
+    const piece = (x0, x1, z0, z1) => {
+      const cx = (x0 + x1) / 2; const cz = (z0 + z1) / 2;
+      const m = flat(x1 - x0, z1 - z0, soil, cx, 0, cz);
+      const pos = m.geometry.attributes.position; const uv = m.geometry.attributes.uv;
+      for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + cx + 230) / 460, (160 - (cz - pos.getY(i))) / 460);
+      return m;
+    };
+    g.add(piece(-230, hole.x0, -300, 160), piece(hole.x1, 230, -300, 160), piece(hole.x0, hole.x1, hole.z1, 160), piece(hole.x0, hole.x1, -300, hole.z0));
+  }
   // 道路：出入口の先。両わきに歩道
   g.add(flat(60, 14, lambert(0xffffff, { map: asphaltTexture(20, 5) }), 39.6, 0.012, 0));
   const sidewalk = lambert(0xffffff, { map: concreteTexture(24, 1) });
@@ -93,8 +107,8 @@ function buildTerrain(g) {
   g.add(flat(60, 0.14, white, 39.6, 0.016, 6.6), flat(60, 0.14, white, 39.6, 0.016, -6.6));
 }
 
-function buildFromModels(g, site) {
-  buildTerrain(g);
+function buildFromModels(g, site, wide) {
+  buildTerrain(g, wide ? PIT : null);
 
   // 敷鉄板：長いほうを横にして、横6枚×奥行き3枚
   g.add(box(18.6, 0.06, 4.7, lambert(0x4a4640), BAY_X0 + 9.15, 0.03, -0.23)); // 下の砕石
@@ -114,8 +128,8 @@ function buildFromModels(g, site) {
   // 高圧洗浄機と水タンク
   addAll(g, [near(place(site, 'Washer', -7.6, 0, 3.9, 0.25)), near(place(site, 'WaterTank', -9.0, 0, 3.8))]);
 
-  // 仮囲い：奥と、道路との境
-  for (let x = -27; x <= 7; x += 2) g.add(place(site, 'FencePanel', x, 0, -6.6));
+  // 仮囲い：奥と、道路との境（wide では、四方を囲む。sitewide.js）
+  if (!wide) for (let x = -27; x <= 7; x += 2) g.add(place(site, 'FencePanel', x, 0, -6.6));
   for (let z = -7.6; z >= -25.6; z -= 2) g.add(place(site, 'FencePanel', 9.7, 0, z, -Math.PI / 2));
 
   // 車両出入口：門柱2本と看板
@@ -142,6 +156,9 @@ function buildFromModels(g, site) {
   ]);
   // 歩道のふち石
   for (let x = 10.6; x < 68; x += 2) addAll(g, [place(site, 'Curb', x, 0, 7.0), place(site, 'Curb', x, 0, -7.0)]);
+
+  // VR版：現場事務所・掘削・四方の仮囲い・まわりの建物
+  if (wide) addWideSite(g, site, place);
 
   // 盛土と遠景
   addAll(g, [
@@ -172,9 +189,10 @@ function buildFallback(g, makeLabel) {
   for (const [x, h, w] of far) g.add(box(w, h, 3, lambert(0xb9cbdb), x, h / 2, -26));
 }
 
-export function buildGround(site, makeLabel) {
+// wide：VR版の広い現場（現場事務所・掘削・四方の仮囲い）。スマホ版は今までどおり
+export function buildGround(site, makeLabel, { wide = false } = {}) {
   const g = new THREE.Group();
   if (!site) { buildFallback(g, makeLabel); return g; }
-  buildFromModels(g, site);
+  buildFromModels(g, site, wide);
   return mergeStatic(g);
 }

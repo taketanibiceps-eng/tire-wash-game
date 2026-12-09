@@ -277,7 +277,7 @@ function buildPerson({ body, vest, helmet }) {
 }
 
 // farMud：反対の面のタイヤにも泥を付ける（VR版）
-export async function loadAssets({ farMud = false } = {}) {
+export async function loadAssets({ farMud = false, wideSite = false } = {}) {
   const mudMeshes = new Map();
   const [truckModel, people, site] = await Promise.all([loadTruckModel(), tryLoadGlb('people'), tryLoadGlb('site')]);
   if (people) people.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -338,5 +338,5 @@ export async function loadAssets({ farMud = false } = {}) {
   floorLayer.userData.pixels = pixels;
 
   const loaded = { truck: truck.modelLoaded, people: !!(worker && guide), site: !!site };
-  return { truck, mudMeshes, player, guard, ground: buildGround(site, makeLabel), roadMud, stopLine, floorLayer, loaded };
+  return { truck, mudMeshes, player, guard, ground: buildGround(site, makeLabel, { wide: wideSite }), roadMud, stopLine, floorLayer, loaded };
 }

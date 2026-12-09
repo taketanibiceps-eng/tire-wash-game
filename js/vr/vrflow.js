@@ -3,7 +3,6 @@
 // だから「近づく・離れる」のボタンは無く、合図が通るかどうかを立ち位置で決める。
 //
 //   ctx.seen()       ：いまの立ち位置が、車から離れた、運転手から見える所か
-//   ctx.inspected()  ：6本のタイヤを目で確認し終えたか
 //   ctx.advanceDeg() ：少し前へ出した量（タイヤの回った角度）
 
 const ADVANCE_OK_MIN_DEG = 90; // これより手前で止めたら「早すぎ」（やり直しにはしない）
@@ -16,7 +15,7 @@ export function createVrFlow(ctx) {
   const stay = (...effects) => ({ effects });
   const to = (state, ...effects) => ({ state, effects });
   const mistake = (code, ...effects) => ({ effects: [`mistake:${code}`, ...effects], mistake: true });
-  // 前へ出している車を止める。泥が出てきた所（90度以上）なら、洗って確認へ。手前なら「まだ」
+  // 前へ出している車を止める。泥が出てきた所（90度以上）なら、洗う場面へ。手前なら「まだ」
   const halt = () => to(ctx.advanceDeg() < ADVANCE_OK_MIN_DEG ? 'short' : 'wash2', 'driver:ack', 'truck:brake');
   // 合図は、見える所で出したときだけ通る
   const signal = (ok) => () => (ctx.seen() ? ok() : mistake('unseen'));
@@ -54,7 +53,7 @@ export function createVrFlow(ctx) {
       'signal:forward': signal(() => to('moving', 'driver:ack', 'truck:advance')),
       'signal:done': leave,
     },
-    // ③④ 出てきた所を洗い、6本を目で確認する
+    // ③ 出てきた所を洗う
     wash2: {
       'signal:done': leave,
       'signal:stop': () => mistake('alreadyStopped'),

@@ -7,7 +7,7 @@ import { FLOOR } from '../floor.js';
 import { makeLabel } from '../assets.js';
 import { jetAt, ringOffsets, JET } from './jet.js';
 import { layout, hit, wrap } from './panel.js';
-import { wheelSpots, TRUCK_BOX } from './stand.js';
+import { TRUCK_BOX } from './stand.js';
 import { leverDeg } from './lever.js';
 import { raiseStep, RAISE_HOLD } from './signalhand.js';
 import { NOZZLE } from '../nozzle.js';
@@ -206,16 +206,6 @@ export function createVrScene(canvas, assets) {
     new THREE.MeshBasicMaterial({ visible: false }));
   occluder.position.set(0, 1.75, 0);
   truck.root.add(occluder);
-
-  // タイヤの「確認した」印（6本ぶん。車に付いて動く）
-  const marks = new Map();
-  for (const s of wheelSpots()) {
-    const label = makeLabel('✓ 確認', { bg: '#1e8e4e', fg: '#ffffff', height: 0.2 });
-    label.position.set(s.x, 1.42, s.z + Math.sign(s.z) * 0.22);
-    label.visible = false;
-    truck.root.add(label);
-    marks.set(s.id, label);
-  }
 
   // ガン：握り→黒い管→つなぎ目（下にグリップレバー）→銀の管（黄色の帯）→赤いノズル。gunAnchor の −Z が水の飛ぶ向き
   const gunAnchor = new THREE.Group();
@@ -557,8 +547,6 @@ export function createVrScene(canvas, assets) {
       floorLayer.material.map.needsUpdate = true;
     },
 
-    setWheelMark(id, on) { const m = marks.get(id); if (m) m.visible = on; },
-    clearWheelMarks() { for (const m of marks.values()) m.visible = false; },
 
     pose(who, name) { poses[who] = name; },
 
