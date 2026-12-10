@@ -7,8 +7,6 @@ import { boardShown } from './keys.js';
 import { createPoseGate } from './follow.js';
 
 const DEAD = 0.15;        // スティックの遊び
-const SNAP_ON = 0.6;      // 向きを変える：これ以上倒したら1回
-const SNAP_OFF = 0.3;     // これより戻したら、次を受ける
 const MOUSE = 0.0022;     // マウスの速さ（ラジアン/点）
 const SPIN = 1.6;         // Q・E キーで回る速さ（ラジアン/秒）
 const DEG = Math.PI / 180;
@@ -22,7 +20,6 @@ export function createRig(view, canvas) {
   const keys = new Set();
   let mouseDown = false;
   let nozzleSet = null; let wheelStep = 0;
-  let snapArmed = true;
   let tiltLevel = null;              // VR：左手の傾きで決めた、ガンの段
   let boardOn = true;                // VR：左手の板を出すか（合図で手を上げている間は消す）
   const poseGate = createPoseGate(); // VR：頭の位置が届いているか
@@ -183,9 +180,9 @@ export function createRig(view, canvas) {
       putHead(p.x, p.z, rig.rotation.y + deg * DEG);
     },
 
-    // 1コマぶんの入力。戻り：{ moveX, moveZ（歩く向き。長さ0〜1）, turn（度）, trigger, triggerDown, nozzleStep, nozzleSet }
+    // 1コマぶんの入力。戻り：{ moveX, moveZ（歩く向き。長さ0〜1）, turnStick（右スティックの左右。−1〜1）, trigger, triggerDown, nozzleStep, nozzleSet }
     update() {
-      const out = { moveX: 0, moveZ: 0, turn: 0, trigger: false, triggerDown: false, nozzleStep: 0, nozzleSet: null };
+      const out = { moveX: 0, moveZ: 0, turnStick: 0, trigger: false, triggerDown: false, nozzleStep: 0, nozzleSet: null };
       let fwd = 0; let strafe = 0;
 
       if (mode === 'xr' && session) {
@@ -202,9 +199,8 @@ export function createRig(view, canvas) {
             if (Math.abs(stick[1]) > DEAD) fwd = -stick[1];
           } else if (src.handedness === 'right') {
             out.trigger = pressed(0);
-            // 向きを変える：左右へ倒すたびに30度
-            if (snapArmed && Math.abs(stick[0]) > SNAP_ON) { out.turn = stick[0] > 0 ? -30 : 30; snapArmed = false; }
-            if (Math.abs(stick[0]) < SNAP_OFF) snapArmed = true;
+            // 向きを変える：左右へ倒している間、滑らかに回る（速さは turn.js）
+            out.turnStick = stick[0];
           }
         }
         // ガンの切り替え：左手（バーを握る手）を前に倒すと直射、後ろに倒すと拡散、まっすぐで中間

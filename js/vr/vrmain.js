@@ -18,6 +18,7 @@ import { keyTarget, keyOf } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
 import { triggerCloses, shouldReplace } from './follow.js';
+import { turnStep } from './turn.js';
 import { debugAllowed } from '../debugflag.js';
 
 const canvas = document.getElementById('stage');
@@ -447,7 +448,8 @@ async function boot() {
       if (notice) { notice.left -= dt; if (notice.left <= 0) notice = null; }
 
       // 歩く・向きを変える
-      if (inp.turn) rig.turnBy(inp.turn);
+      const turn = turnStep(inp.turnStick, dt);
+      if (turn) rig.turnBy(turn);
       if (inp.moveX || inp.moveZ) {
         const p = head().pos;
         const next = step({ x: p.x, z: p.z }, { x: p.x + inp.moveX * WALK_SPEED * dt, z: p.z + inp.moveZ * WALK_SPEED * dt }, truck.x);
