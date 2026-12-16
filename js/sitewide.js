@@ -58,12 +58,13 @@ function addFence(g, site, place) {
 }
 
 // ---- ダンプの道（敷鉄板）----
-function addHaulRoad(g, site, place) {
+function addHaulRoad(g, site, place, skin) {
   const len = HAUL.x1 - HAUL.x0;
   g.add(box(len, 0.06, HAUL.half * 2 + 0.3, C.stone, (HAUL.x0 + HAUL.x1) / 2, 0.03, 0));   // 下の砕石
   let i = 0;
   for (let x = HAUL.x1 - PLATE_SHORT / 2; x > HAUL.x0; x -= PLATE_SHORT) {
     g.add(place(site, 'SteelPlate', x, PLATE_Y, 0, i % 2 ? Math.PI : 0));   // 長いほうを、道の幅に渡す
+    if (skin) g.add(skin(x, 0, PLATE_SHORT, HAUL.half * 2));
     i += 1;
   }
 }
@@ -294,10 +295,10 @@ function addTown(g, site, place) {
   for (const [name, x, z, rot] of B) g.add(place(site, name, x, 0, z, rot));
 }
 
-export function addWideSite(g, site, place) {
+export function addWideSite(g, site, place, skin = null) {
   const add = { add(...items) { for (const it of items) if (it) g.add(it); } };
   addFence(add, site, place);
-  addHaulRoad(add, site, place);
+  addHaulRoad(add, site, place, skin);
   addOffice(add);
   addPit(add, site, place);
   addYard(add);

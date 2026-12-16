@@ -13,8 +13,37 @@ import { raiseStep, RAISE_HOLD } from './signalhand.js';
 import { NOZZLE } from '../nozzle.js';
 import { GUN_LABEL } from './vrtext.js';
 import { createFollower } from './follow.js';
+import { headStep, sway } from './idle.js';
+import { AXLE_X } from '../truck.js';
+import { mergeGeometries } from '../../vendor/BufferGeometryUtils.js';
 
 const DEG = Math.PI / 180;
+// 車の下の、やわらかい影。x・z：中心、w・d：大きさ、k：濃さ
+function contactShadow() {
+  const S = 64; const px = new Uint8Array(S * S * 4);
+  for (let i = 0; i < S * S; i++) {
+    const r = Math.hypot((i % S) / (S - 1) * 2 - 1, Math.floor(i / S) / (S - 1) * 2 - 1);
+    const a = Math.max(0, 1 - r); px[i * 4 + 3] = 255 * a * a * (3 - 2 * a);
+  }
+  const tex = new THREE.DataTexture(px, S, S, THREE.RGBAFormat);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
+  const list = [[0, 0, 9.5, 3.6, 0.55]];
+  for (const [name, ax] of Object.entries(AXLE_X)) for (const s of [1, -1]) list.push([ax, s * (name === 'front' ? 1.0 : 0.95), 1.05, name === 'front' ? 0.75 : 1.05, 0.95]);
+  const geos = list.map(([x, z, w, d, k]) => {
+    const g = new THREE.PlaneGeometry(w, d); g.rotateX(-Math.PI / 2); g.translate(x, k > 0.9 ? 0.001 : 0, z);
+    const c = new Float32Array(16).fill(0); for (let i = 0; i < 4; i++) c[i * 4 + 3] = k;
+    g.setAttribute('color', new THREE.BufferAttribute(c, 4));
+    return g;
+  });
+  const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, transparent: true, depthWrite: false }));
+  m.renderOrder = 2;
+  return m;
+}
+// 車の乗る高さ：敷鉄板の上（タイヤは自分の重さで少しつぶれる）から、門を出ると道路へ下りる
+function rideHeight(x) {
+  const t = Math.min(1, Math.max(0, (x - 7) / 5));
+  return 0.066 - 0.05 * t * t * (3 - 2 * t);
+}
 const GUARD_POS = new THREE.Vector3(10.6, 0, 3.6);
 const FLOOR_Y = 0.09;            // 敷鉄板の上面（泥の層の高さ）
 const EYE = 1.6;                 // パソコンで試すときの目の高さ
@@ -193,12 +222,16 @@ export function createVrScene(canvas, assets) {
   rig.add(camera, body);
   scene.add(rig);
 
-  const { truck, mudMeshes, guard, ground, roadMud, stopLine, floorLayer } = assets;
+  const { truck, mudMeshes, guard, ground, roadMud, stopLine, floorLayer, hands } = assets;
   scene.add(ground, truck.root, guard.root, roadMud, stopLine, floorLayer);
   ground.traverse((o) => { if (o.isMesh) o.receiveShadow = true; });
   guard.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  truck.root.traverse((o) => { if (o.isMesh && !o.userData.zoneId) o.castShadow = true; });
+  truck.root.traverse((o) => { if (o.isMesh && !o.userData.zoneId && !o.userData.mudSkin) o.castShadow = true; });
   guard.root.position.copy(GUARD_POS);
+
+  // タイヤと車体の下の、やわらかい影（床に着いて見えるように）。1枚の絵を、タイヤの数だけ置いて1つにまとめる
+  const contact = contactShadow();
+  scene.add(contact);
 
   // 車体の「さえぎり」（見えない箱）。水は車体の向こう側へ抜けない
   const occluder = new THREE.Mesh(
@@ -215,53 +248,59 @@ export function createVrScene(canvas, assets) {
   const LEVER_TIP = -0.15;           // レバーの根もとから下の端まで（下向き）
   {
     const gun = new THREE.Group();
-    const part = (geo, color, x, y, z, rx = 0) => {
-      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
-      m.position.set(x, y, z); m.rotation.set(rx, 0, 0);
-      gun.add(m);
-    };
-    const black = 0x1b1c1f;
-    part(new THREE.BoxGeometry(0.045, 0.14, 0.05), black, 0, 0.05, 0);
-    part(new THREE.BoxGeometry(0.04, 0.12, 0.045), black, 0, -0.03, -0.045, 0.45);
-    part(new THREE.BoxGeometry(0.012, 0.1, 0.012), black, 0, 0.02, -0.075, 0.2);
-    part(new THREE.CylinderGeometry(0.013, 0.013, 0.26, 8), black, 0, 0.25, 0);
-    part(new THREE.CylinderGeometry(0.021, 0.021, 0.05, 10), 0xb8923a, 0, 0.385, 0);
-    part(new THREE.CylinderGeometry(0.012, 0.012, 0.13, 8), 0xc9ccd1, 0, 0.475, 0);
-    part(new THREE.CylinderGeometry(0.0128, 0.0128, 0.075, 8), 0xf2c21a, 0, 0.478, 0);
-    part(new THREE.CylinderGeometry(0.03, 0.036, 0.085, 12), 0xd4232a, 0, 0.578, 0);
-    // グリップレバー（直噴〜拡散の切り替え）と、それを握る左手。gun の中では +Y が先、+Z が上。
-    // 実物と同じく、黒い管と先の管のつなぎ目から下へ下がる。下の端を手前（引き金のほう）へ振ると直噴、先のほうへ振ると拡散
     lever.position.set(0, LEVER_AT, -0.02);
-    const on = (geo, color, x, y, z, rx = 0, rz = 0) => {
-      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
-      m.position.set(x, y, z); m.rotation.set(rx, 0, rz);
-      lever.add(m);
-    };
-    on(new THREE.CylinderGeometry(0.023, 0.023, 0.032, 14), black, 0, 0, 0, 0, Math.PI / 2);          // 根もとの丸い軸
-    on(new THREE.CylinderGeometry(0.011, 0.011, 0.034, 8), black, 0, 0, -0.03, Math.PI / 2);          // 首
-    on(new THREE.CylinderGeometry(0.0185, 0.021, 0.096, 12), black, 0, 0, -0.092, Math.PI / 2);       // 握り
-    on(new THREE.CylinderGeometry(0.0235, 0.0235, 0.012, 12), black, 0, 0, LEVER_TIP + 0.006, Math.PI / 2); // 端のつば
-    const leverParts = lever.children.length;   // ここから先は、手と腕
-    // 左手（軍手）：レバーを横から握る。手のひらは左、4本の指が向こう側を回り、親指が上（管に近い側）の手前を回る
-    const glove = 0xe9e5d8; const gloveDark = 0xcfc9b8;
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), new THREE.MeshLambertMaterial({ color: glove }));
-    palm.scale.set(0.022, 0.042, 0.047); palm.position.set(-0.034, 0, -0.092);
-    lever.add(palm);
-    const finger = new THREE.CapsuleGeometry(0.0098, 0.042, 4, 8);
-    for (let k = 0; k < 4; k++) on(finger, k % 2 ? gloveDark : glove, -0.004, 0.03, -0.062 - k * 0.0205, 0, Math.PI / 2);
-    for (let k = 0; k < 4; k++) on(new THREE.SphereGeometry(0.0105, 8, 6), glove, 0.024, 0.014, -0.062 - k * 0.0205); // 指先（手前へ回りこむ）
-    on(new THREE.CapsuleGeometry(0.0115, 0.036, 4, 8), glove, -0.002, -0.03, -0.062, -0.25, Math.PI / 2);          // 親指
-    // 手首と腕：自分の左・手前のほうへ伸びる
-    const arm = (radius, length, color, from) => {
-      const dir = new THREE.Vector3(-0.42, -0.9, 0.06).normalize();
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.08, length, 12), new THREE.MeshLambertMaterial({ color }));
-      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().negate());
-      m.position.set(-0.036, -0.012, -0.092).addScaledVector(dir, from + length / 2);
-      lever.add(m);
-    };
-    arm(0.027, 0.055, gloveDark, 0.014);   // 軍手のそで口
-    arm(0.031, 0.13, 0x1f3566, 0.062);     // 作業着のそで
-    for (const m of lever.children.slice(leverParts)) leverHand.add(m);
+    if (hands) {                     // 作り込んだ部品（models/hands）
+      gun.add(hands.getObjectByName('Gun'), hands.getObjectByName('TriggerHand'));
+      lever.add(hands.getObjectByName('Lever'));
+      leverHand.add(hands.getObjectByName('LeverHand'));
+    } else {                         // 部品が読めないときの、仮の形
+      const part = (geo, color, x, y, z, rx = 0) => {
+        const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+        m.position.set(x, y, z); m.rotation.set(rx, 0, 0);
+        gun.add(m);
+      };
+      const black = 0x1b1c1f;
+      part(new THREE.BoxGeometry(0.045, 0.14, 0.05), black, 0, 0.05, 0);
+      part(new THREE.BoxGeometry(0.04, 0.12, 0.045), black, 0, -0.03, -0.045, 0.45);
+      part(new THREE.BoxGeometry(0.012, 0.1, 0.012), black, 0, 0.02, -0.075, 0.2);
+      part(new THREE.CylinderGeometry(0.013, 0.013, 0.26, 8), black, 0, 0.25, 0);
+      part(new THREE.CylinderGeometry(0.021, 0.021, 0.05, 10), 0xb8923a, 0, 0.385, 0);
+      part(new THREE.CylinderGeometry(0.012, 0.012, 0.13, 8), 0xc9ccd1, 0, 0.475, 0);
+      part(new THREE.CylinderGeometry(0.0128, 0.0128, 0.075, 8), 0xf2c21a, 0, 0.478, 0);
+      part(new THREE.CylinderGeometry(0.03, 0.036, 0.085, 12), 0xd4232a, 0, 0.578, 0);
+      // グリップレバー（直噴〜拡散の切り替え）と、それを握る左手。gun の中では +Y が先、+Z が上。
+      // 実物と同じく、黒い管と先の管のつなぎ目から下へ下がる。下の端を手前（引き金のほう）へ振ると直噴、先のほうへ振ると拡散
+      const on = (geo, color, x, y, z, rx = 0, rz = 0) => {
+        const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+        m.position.set(x, y, z); m.rotation.set(rx, 0, rz);
+        lever.add(m);
+      };
+      on(new THREE.CylinderGeometry(0.023, 0.023, 0.032, 14), black, 0, 0, 0, 0, Math.PI / 2);          // 根もとの丸い軸
+      on(new THREE.CylinderGeometry(0.011, 0.011, 0.034, 8), black, 0, 0, -0.03, Math.PI / 2);          // 首
+      on(new THREE.CylinderGeometry(0.0185, 0.021, 0.096, 12), black, 0, 0, -0.092, Math.PI / 2);       // 握り
+      on(new THREE.CylinderGeometry(0.0235, 0.0235, 0.012, 12), black, 0, 0, LEVER_TIP + 0.006, Math.PI / 2); // 端のつば
+      const leverParts = lever.children.length;   // ここから先は、手と腕
+      // 左手（軍手）：レバーを横から握る。手のひらは左、4本の指が向こう側を回り、親指が上（管に近い側）の手前を回る
+      const glove = 0xe9e5d8; const gloveDark = 0xcfc9b8;
+      const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), new THREE.MeshLambertMaterial({ color: glove }));
+      palm.scale.set(0.022, 0.042, 0.047); palm.position.set(-0.034, 0, -0.092);
+      lever.add(palm);
+      const finger = new THREE.CapsuleGeometry(0.0098, 0.042, 4, 8);
+      for (let k = 0; k < 4; k++) on(finger, k % 2 ? gloveDark : glove, -0.004, 0.03, -0.062 - k * 0.0205, 0, Math.PI / 2);
+      for (let k = 0; k < 4; k++) on(new THREE.SphereGeometry(0.0105, 8, 6), glove, 0.024, 0.014, -0.062 - k * 0.0205); // 指先（手前へ回りこむ）
+      on(new THREE.CapsuleGeometry(0.0115, 0.036, 4, 8), glove, -0.002, -0.03, -0.062, -0.25, Math.PI / 2);          // 親指
+      // 手首と腕：自分の左・手前のほうへ伸びる
+      const arm = (radius, length, color, from) => {
+        const dir = new THREE.Vector3(-0.42, -0.9, 0.06).normalize();
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.08, length, 12), new THREE.MeshLambertMaterial({ color }));
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().negate());
+        m.position.set(-0.036, -0.012, -0.092).addScaledVector(dir, from + length / 2);
+        lever.add(m);
+      };
+      arm(0.027, 0.055, gloveDark, 0.014);   // 軍手のそで口
+      arm(0.031, 0.13, 0x1f3566, 0.062);     // 作業着のそで
+      for (const m of lever.children.slice(leverParts)) leverHand.add(m);
+    }
     lever.add(leverHand);
     gun.add(lever);
     gun.rotation.x = -Math.PI / 2; // 部品は +Y が先。−Z へ倒す
@@ -342,7 +381,10 @@ export function createVrScene(canvas, assets) {
   // sigArm の原点は手首。+Y が指先、−Y へ腕が伸びる。目（camera）に付ける
   const sigArm = new THREE.Group();
   const sigHand = new THREE.Group();
-  {
+  if (hands) {
+    sigHand.add(hands.getObjectByName('SignalHand'));
+    sigArm.add(hands.getObjectByName('SignalArm'), sigHand);
+  } else {
     const glove = 0xe9e5d8; const gloveDark = 0xcfc9b8;
     const put = (to, geo, color, x, y, z, rz = 0) => {
       const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
@@ -419,6 +461,9 @@ export function createVrScene(canvas, assets) {
   let floorOffsetX = 0;
   const poses = { driver: 'idle', guard: 'idle' };
   const armNow = { guard: ARM.idle, driver: 0 };
+  const looks = { guard: { yaw: 0, pitch: 0 }, driver: { yaw: 0, pitch: 0 } };
+  const driverHead = truck.driver.getObjectByName('Driver_Head');
+  let idleClock = 0;
   const jetState = { on: false, tip: new THREE.Vector3(), target: new THREE.Vector3(), radius: 0.1 };
   const UP = new THREE.Vector3(0, 1, 0);
   const raycaster = new THREE.Raycaster();
@@ -505,7 +550,8 @@ export function createVrScene(canvas, assets) {
 
     setTruck({ x, wheelDeg, sideBrake }) {
       truckX = x;
-      truck.root.position.x = x;
+      truck.root.position.set(x, rideHeight(x), 0);
+      contact.position.set(x, rideHeight(x) + 0.026, 0);
       sun.position.set(x + 6, 12, 9);
       sun.target.position.set(x, 0, 0);
       for (const w of Object.values(truck.wheels)) w.rotation.z = -wheelDeg * DEG;
@@ -516,6 +562,12 @@ export function createVrScene(canvas, assets) {
       const m = mudMeshes.get(id);
       if (!m) return;
       m.visible = amount > 0;
+      const skin = m.userData.skin;
+      if (skin) {                       // 立体の泥：区画ごとの量を渡す。厚み・はがれ方・濡れ色は、絵のほうで決まる
+        skin.userData.amounts[m.userData.slot] = amount;
+        skin.visible = skin.userData.amounts.some((a) => a > 0);
+        return;
+      }
       const thick = Math.min(1, Math.max(0, amount - 1) / 3);
       if (!m.userData.baseColor) m.userData.baseColor = m.material.color.clone();
       m.material.opacity = Math.min(0.96, 0.4 + 0.5 * amount);
@@ -657,6 +709,21 @@ export function createVrScene(canvas, assets) {
       if (poses.guard === 'ok') target += Math.sin(clock * 6) * 30;
       armNow.guard += (target - armNow.guard) * Math.min(1, dt * 10);
       guard.armSignal.rotation.z = armNow.guard * DEG;
+      // 誘導員は、こちらへ顔を向ける。体はわずかに揺れる。運転手は、近くにいるときだけこちらを見る
+      idleClock += dt;
+      const eye = camera.getWorldPosition(new THREE.Vector3());
+      if (guard.head) {
+        const s = sway(idleClock, 1.3);
+        guard.root.rotation.z = s.roll; guard.head.rotation.order = 'YXZ';
+        looks.guard = headStep(looks.guard, guard.head.parent.worldToLocal(eye.clone()).sub(guard.head.position), dt);
+        guard.head.rotation.set(looks.guard.pitch + s.lean, looks.guard.yaw, 0);
+      }
+      if (driverHead) {
+        const p = driverHead.parent.worldToLocal(eye.clone()).sub(driverHead.position);   // 運転手の正面は +X
+        looks.driver = headStep(looks.driver, p.length() < 5 ? { x: -p.z, y: p.y, z: p.x } : { x: 0, y: 0, z: 1 }, dt);
+        driverHead.rotation.order = 'YZX';
+        driverHead.rotation.set(0, looks.driver.yaw, -looks.driver.pitch);
+      }
       const driverTarget = poses.driver === 'ack' ? 1 : 0;
       armNow.driver += (driverTarget - armNow.driver) * Math.min(1, dt * 10);
       const drv = truck.driver.userData;

@@ -6,6 +6,7 @@ import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { soilTexture, asphaltTexture, concreteTexture, labelPlane } from './textures.js';
 import { MOUND, PIT } from './sitelayout.js';
 import { addWideSite } from './sitewide.js';
+import { soilSet, asphaltSet, concreteSet, plateSet } from './realtex.js';
 
 const DRAIN_Z = 2.3;             // 排水溝のふたの中心
 const BAY_X0 = -8.9;             // 敷鉄板の左端
@@ -82,9 +83,34 @@ function addAll(group, items) {
   for (const item of items) if (item) group.add(item);
 }
 
-// 地面・道路（部品の有無によらず共通）。hole：地面をあけておく四角（掘削の穴）
-function buildTerrain(g, hole = null) {
-  const soil = lambert(0xffffff, { map: soilTexture(110) });
+// 質感の絵を、repeat 回くり返して貼る材質。都合のよい大きさの絵を、材質ごとに写しを取って使う
+function realMat(setOf, rx, ry, { standard = false, bump = 1, ...extra } = {}) {
+  const src = setOf(); const maps = {};
+  for (const [k, t] of Object.entries(src)) { const c = t.clone(); c.repeat.set(rx, ry); c.needsUpdate = true; maps[k] = c; }
+  if (!standard) delete maps.roughnessMap;
+  const m = standard ? new THREE.MeshStandardMaterial({ ...maps, ...extra }) : new THREE.MeshLambertMaterial({ ...maps, ...extra });
+  m.normalScale.set(bump, bump);
+  return m;
+}
+
+// 敷鉄板の上に重ねる、質感つきの面。1枚ごとに模様をずらす（同じ絵が並んで見えないように）
+function plateSkin(material) {
+  let n = 0;
+  return (x, z, w, d) => {
+    const m = flat(w - 0.016, d - 0.016, material, x, PLATE_TOP + 0.0015, z);
+    const uv = m.geometry.attributes.uv; n += 1;
+    const ox = (n * 0.37) % 1; const oy = (n * 0.61) % 1; const turn = n % 2;
+    for (let i = 0; i < uv.count; i++) {
+      const u = (uv.getX(i) * w) / 2.2; const v = (uv.getY(i) * d) / 2.2;
+      uv.setXY(i, ox + (turn ? v : u), oy + (turn ? u : v));
+    }
+    return m;
+  };
+}
+
+// 地面・道路（部品の有無によらず共通）。hole：地面をあけておく四角（掘削の穴）。real：写真に近い質感（VR版）
+function buildTerrain(g, hole = null, real = false) {
+  const soil = real ? realMat(soilSet, 150, 150, { bump: 1.1 }) : lambert(0xffffff, { map: soilTexture(110) });
   if (!hole) {
     g.add(flat(460, 460, soil, 0, 0, -70)); // 遠くの建物の足もとまで地面を広げる
   } else {
@@ -99,16 +125,17 @@ function buildTerrain(g, hole = null) {
     g.add(piece(-230, hole.x0, -300, 160), piece(hole.x1, 230, -300, 160), piece(hole.x0, hole.x1, hole.z1, 160), piece(hole.x0, hole.x1, -300, hole.z0));
   }
   // 道路：出入口の先。両わきに歩道
-  g.add(flat(60, 14, lambert(0xffffff, { map: asphaltTexture(20, 5) }), 39.6, 0.012, 0));
-  const sidewalk = lambert(0xffffff, { map: concreteTexture(24, 1) });
+  g.add(flat(60, 14, real ? realMat(asphaltSet, 30, 7, { bump: 0.7 }) : lambert(0xffffff, { map: asphaltTexture(20, 5) }), 39.6, 0.012, 0));
+  const sidewalk = real ? realMat(concreteSet, 40, 2) : lambert(0xffffff, { map: concreteTexture(24, 1) });
   g.add(flat(60, 3, sidewalk, 39.6, 0.014, 8.5), flat(60, 3, sidewalk, 39.6, 0.014, -8.5));
   const white = new THREE.MeshBasicMaterial({ color: 0xe9e9e4 });
   for (let x = 11.5; x < 68; x += 5) g.add(flat(2.6, 0.15, white, x, 0.016, -3.4));
   g.add(flat(60, 0.14, white, 39.6, 0.016, 6.6), flat(60, 0.14, white, 39.6, 0.016, -6.6));
 }
 
-function buildFromModels(g, site, wide) {
-  buildTerrain(g, wide ? PIT : null);
+function buildFromModels(g, site, wide, real) {
+  buildTerrain(g, wide ? PIT : null, real);
+  const skin = real ? plateSkin(realMat(plateSet, 1, 1, { standard: true, bump: 0.8, metalness: 1, roughness: 1 })) : null;
 
   // 敷鉄板：長いほうを横にして、横6枚×奥行き3枚
   g.add(box(18.6, 0.06, 4.7, lambert(0x4a4640), BAY_X0 + 9.15, 0.03, -0.23)); // 下の砕石
@@ -118,12 +145,13 @@ function buildFromModels(g, site, wide) {
       const z = -2.52 + PLATE_SHORT / 2 + row * PLATE_SHORT;
       // 1枚ごとに向きを変えて、同じ模様が並んで見えないようにする
       g.add(place(site, 'SteelPlate', x, PLATE_TOP - 0.022, z, (row + col) % 2 ? Math.PI / 2 : -Math.PI / 2));
+      if (skin) g.add(skin(x, z, PLATE_LONG, PLATE_SHORT));
     }
   }
   // 排水溝：ふたを並べ、その下は暗く。手前にコンクリートのふち
   g.add(flat(18.6, 0.56, new THREE.MeshBasicMaterial({ color: 0x15181b }), BAY_X0 + 9.15, 0.02, DRAIN_Z));
   for (let i = 0; i < 18; i++) g.add(place(site, 'Grate', BAY_X0 + 0.5 + i * 1.0 + 0.15, PLATE_TOP - 0.03, DRAIN_Z));
-  g.add(box(18.6, 0.09, 0.7, lambert(0xffffff, { map: concreteTexture(10, 1) }), BAY_X0 + 9.15, 0.045, DRAIN_Z + 0.63));
+  g.add(box(18.6, 0.09, 0.7, real ? realMat(concreteSet, 18.6, 0.7) : lambert(0xffffff, { map: concreteTexture(10, 1) }), BAY_X0 + 9.15, 0.045, DRAIN_Z + 0.63));
 
   // 高圧洗浄機と水タンク
   addAll(g, [near(place(site, 'Washer', -7.6, 0, 3.9, 0.25)), near(place(site, 'WaterTank', -9.0, 0, 3.8))]);
@@ -158,7 +186,7 @@ function buildFromModels(g, site, wide) {
   for (let x = 10.6; x < 68; x += 2) addAll(g, [place(site, 'Curb', x, 0, 7.0), place(site, 'Curb', x, 0, -7.0)]);
 
   // VR版：現場事務所・掘削・四方の仮囲い・まわりの建物
-  if (wide) addWideSite(g, site, place);
+  if (wide) addWideSite(g, site, place, skin);
 
   // 盛土と遠景
   addAll(g, [
@@ -190,9 +218,9 @@ function buildFallback(g, makeLabel) {
 }
 
 // wide：VR版の広い現場（現場事務所・掘削・四方の仮囲い）。スマホ版は今までどおり
-export function buildGround(site, makeLabel, { wide = false } = {}) {
+export function buildGround(site, makeLabel, { wide = false, real = false } = {}) {
   const g = new THREE.Group();
   if (!site) { buildFallback(g, makeLabel); return g; }
-  buildFromModels(g, site, wide);
+  buildFromModels(g, site, wide, real);
   return mergeStatic(g);
 }

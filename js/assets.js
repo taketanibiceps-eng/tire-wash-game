@@ -9,6 +9,9 @@ import { FLOOR } from './floor.js';
 import { mudTexture } from './textures.js';
 import { buildGround } from './ground.js';
 import { WHEEL_RADIUS, AXLE_X } from './truck.js';
+import { dress } from './dress.js';
+import { zoneNames } from './mudshape.js';
+import { wheelSkin, houseSkin, wheelProbe, houseProbe, floorMudMaterial } from './mudmesh.js';
 
 const DEG = Math.PI / 180;
 
@@ -122,6 +125,28 @@ function buildWheel(name, { dual, muddy, model }, mudMeshes) {
   return group;
 }
 
+// 立体の泥を付ける（VR版）。見える泥（skin）は1本ぶんで1つ。水の当たりは、区画ごとの粗い形（probe）で調べる
+function addRealMud(group, name, kind, far, mudMeshes) {
+  const prefix = far ? 'far:' : '';
+  const skin = wheelSkin(kind, far, name === 'rear2' ? 4 : 0);
+  group.add(skin);
+  zoneNames(kind).forEach((zone, i) => {
+    const id = `${prefix}${name}_${zone}`;
+    const probe = wheelProbe(kind, far, i, id);
+    probe.userData.skin = skin; probe.userData.slot = i;
+    group.add(probe);
+    mudMeshes.set(id, probe);
+  });
+}
+function addRealHouse(root, name, far, x, z, mudMeshes) {
+  const id = `${far ? 'far:' : ''}${name}_house`;
+  const skin = houseSkin(far, 5 + Object.keys(AXLE_X).indexOf(name));
+  const probe = houseProbe(far, id);
+  probe.userData.skin = skin; probe.userData.slot = 0;
+  for (const m of [skin, probe]) { m.position.set(x, WHEEL_RADIUS, z); root.add(m); }
+  mudMeshes.set(id, probe);
+}
+
 // Blender で作った部品を読み込む（models/<名前>.glb を base64 の文字にした <名前>.b64.txt）。
 // 公開先が .glb を置けないので、文字のファイルを読んで元に戻す
 async function loadGlb(name) {
@@ -165,7 +190,8 @@ async function loadTruckModel() {
   }
 }
 
-function buildTruck(mudMeshes, model, people, farMud = false) {
+// real：泥を立体にし、反対の面のタイヤも手前と同じ細かさにする（VR版。両面を歩いて洗うため）
+function buildTruck(mudMeshes, model, people, farMud = false, real = false) {
   const root = new THREE.Group();
   if (model) {
     model.body.position.set(0, 0, 0);
@@ -213,10 +239,18 @@ function buildTruck(mudMeshes, model, people, farMud = false) {
   const wheels = {};
   for (const [name, x] of Object.entries(AXLE_X)) {
     const dual = name !== 'front';
-    const near = buildWheel(name, { dual, muddy: true, model: model && model.wheels[`${name}_near`] }, mudMeshes);
+    const deep = real && !!model;
+    if (deep) {
+      const twin = new THREE.Group();
+      const copy = model.wheels[`${name}_near`].clone(true);
+      copy.position.set(0, 0, 0); copy.rotation.set(0, Math.PI, 0);
+      twin.add(copy);
+      model.wheels[`${name}_far`] = twin;
+    }
+    const near = buildWheel(name, { dual, muddy: !deep, model: model && model.wheels[`${name}_near`] }, mudMeshes);
     near.position.set(x, WHEEL_RADIUS, dual ? 0.82 : 1.0);
     root.add(near);
-    const far = buildWheel(name, { dual, muddy: farMud ? 'far' : false, model: model && model.wheels[`${name}_far`] }, mudMeshes);
+    const far = buildWheel(name, { dual, muddy: farMud && !deep ? 'far' : false, model: model && model.wheels[`${name}_far`] }, mudMeshes);
     far.position.set(x, WHEEL_RADIUS, dual ? -0.82 : -1.0);
     root.add(far);
     wheels[name] = near;
@@ -228,6 +262,15 @@ function buildTruck(mudMeshes, model, people, farMud = false) {
       const arch = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.74, 14, 1, 15 * DEG, 150 * DEG), mat(COLOR.chassis, { side: THREE.DoubleSide }));
       arch.position.set(x, WHEEL_RADIUS, faceZ - 0.01);
       root.add(arch);
+    }
+    if (deep) {
+      const kind = dual ? 'rear' : 'front';
+      addRealMud(near, name, kind, false, mudMeshes);
+      addRealMud(far, name, kind, true, mudMeshes);
+      const fender = dual ? 1.216 : 1.201;       // 泥よけの外の面
+      addRealHouse(root, name, false, x, fender, mudMeshes);
+      addRealHouse(root, name, true, x, -fender, mudMeshes);
+      continue;
     }
     const house = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.74, 14, 1, 15 * DEG, 150 * DEG), mudMaterial());
     house.position.set(x, WHEEL_RADIUS, faceZ + 0.01);
@@ -277,11 +320,15 @@ function buildPerson({ body, vest, helmet }) {
 }
 
 // farMud：反対の面のタイヤにも泥を付ける（VR版）
-export async function loadAssets({ farMud = false, wideSite = false } = {}) {
+// real：泥・地面・鉄板を、写真に近い質感と立体にする（VR版）
+export async function loadAssets({ farMud = false, wideSite = false, real = false } = {}) {
   const mudMeshes = new Map();
-  const [truckModel, people, site] = await Promise.all([loadTruckModel(), tryLoadGlb('people'), tryLoadGlb('site')]);
+  const [truckModel, people, site, hands] = await Promise.all([
+    loadTruckModel(), real ? tryLoadGlb('people_vr').then((p) => p || tryLoadGlb('people')) : tryLoadGlb('people'), tryLoadGlb('site'), real ? tryLoadGlb('hands') : null]);
+  if (real && people) dress(people);
+  if (hands) dress(hands);
   if (people) people.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  const truck = buildTruck(mudMeshes, truckModel, people, farMud);
+  const truck = buildTruck(mudMeshes, truckModel, people, farMud, real);
 
   let player = null;
   const worker = personFromModel(people, 'Worker');
@@ -305,7 +352,7 @@ export async function loadAssets({ farMud = false, wideSite = false } = {}) {
   let guard = null;
   const guide = personFromModel(people, 'Guard');
   if (guide) {
-    guard = { root: guide.root, armSignal: guide.arm };
+    guard = { root: guide.root, armSignal: guide.arm, head: guide.root.getObjectByName('Guard_Head') };
   } else {
     const gd = buildPerson({ body: 0x34495e, vest: COLOR.vest, helmet: COLOR.white });
     const baton = new THREE.Group();
@@ -333,10 +380,11 @@ export async function loadAssets({ farMud = false, wideSite = false } = {}) {
   floorTexture.colorSpace = THREE.SRGBColorSpace;
   const floorLayer = new THREE.Mesh(
     new THREE.PlaneGeometry(FLOOR.x1 - FLOOR.x0, FLOOR.z1 - FLOOR.z0),
-    new THREE.MeshBasicMaterial({ map: floorTexture, transparent: true, depthWrite: false }));
+    real ? floorMudMaterial(floorTexture, FLOOR.x1 - FLOOR.x0, FLOOR.z1 - FLOOR.z0)
+      : new THREE.MeshBasicMaterial({ map: floorTexture, transparent: true, depthWrite: false }));
   floorLayer.rotation.x = -Math.PI / 2;
   floorLayer.userData.pixels = pixels;
 
-  const loaded = { truck: truck.modelLoaded, people: !!(worker && guide), site: !!site };
-  return { truck, mudMeshes, player, guard, ground: buildGround(site, makeLabel, { wide: wideSite }), roadMud, stopLine, floorLayer, loaded };
+  const loaded = { truck: truck.modelLoaded, people: !!((worker || real) && guide), site: !!site, hands: !!hands };
+  return { truck, mudMeshes, player, guard, ground: buildGround(site, makeLabel, { wide: wideSite, real }), roadMud, stopLine, floorLayer, hands, loaded };
 }

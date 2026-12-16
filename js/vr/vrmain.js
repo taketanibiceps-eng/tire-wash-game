@@ -18,6 +18,7 @@ import { keyTarget, keyOf } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
 import { triggerCloses, shouldReplace } from './follow.js';
+import { createFpsMeter, fpsLine } from './fps.js';
 import { turnStep } from './turn.js';
 import { debugAllowed } from '../debugflag.js';
 
@@ -52,7 +53,7 @@ async function boot() {
   const truck = createTruck();
   const sides = createSides();
   const floor = createFloor();
-  const assets = await loadAssets({ farMud: true, wideSite: true });
+  const assets = await loadAssets({ farMud: true, wideSite: true, real: true });
   const view = createVrScene(canvas, assets);
   const rig = createRig(view, canvas);
   const sound = createSound(window.AudioContext || window.webkitAudioContext || null);
@@ -205,6 +206,8 @@ async function boot() {
           RESULT.tireLeft(Math.round(tireLeft * 100)),
           RESULT.floorLeft(Math.round(floorLeft * 100)),
         ];
+        const speed = fpsLine(meter, probe.done);      // 実機で重くなっていないかを見るため
+        if (speed) lines.push(speed);
         openModal({ title: RESULT.title, lines, buttonRows: [[{ id: 'retry', label: BUTTON.retry }]] }).then(() => dispatch('retry'));
         break;
       }
@@ -346,14 +349,15 @@ async function boot() {
   view.panels.board.set(boardSpec());
 
   // コマ数を見張り、足りないときは影をやめて軽くする（一度だけ）
-  const probe = { frames: 0, sec: 0, slow: 0, fps: 0, done: false };
+  const meter = createFpsMeter();
+  const probe = { slow: 0, fps: 0, done: false, meter };
   function measure(rawDt) {
-    if (probe.done || flow.state === 'intro') return;
-    probe.frames += 1; probe.sec += rawDt;
-    if (probe.sec < 2) return;
-    probe.fps = probe.frames / probe.sec;
+    if (flow.state === 'intro' || flow.state === 'result') return;
+    const fps = meter.add(rawDt);
+    if (fps === null) return;
+    probe.fps = fps;
+    if (probe.done) return;
     probe.slow = probe.fps < (rig.vr ? 50 : 24) ? probe.slow + 1 : 0;
-    probe.frames = 0; probe.sec = 0;
     if (probe.slow >= 2) { probe.done = true; view.setQuality('low'); }
   }
 
