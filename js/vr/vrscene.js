@@ -280,8 +280,8 @@ export function createVrScene(canvas, assets) {
       on(new THREE.CylinderGeometry(0.0185, 0.021, 0.096, 12), black, 0, 0, -0.092, Math.PI / 2);       // 握り
       on(new THREE.CylinderGeometry(0.0235, 0.0235, 0.012, 12), black, 0, 0, LEVER_TIP + 0.006, Math.PI / 2); // 端のつば
       const leverParts = lever.children.length;   // ここから先は、手と腕
-      // 左手（軍手）：レバーを横から握る。手のひらは左、4本の指が向こう側を回り、親指が上（管に近い側）の手前を回る
-      const glove = 0xe9e5d8; const gloveDark = 0xcfc9b8;
+      // 左手（青いゴム手袋）：レバーを横から握る。手のひらは左、4本の指が向こう側を回り、親指が上（管に近い側）の手前を回る
+      const glove = 0x2456b4; const gloveDark = 0x1d4796;
       const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), new THREE.MeshLambertMaterial({ color: glove }));
       palm.scale.set(0.022, 0.042, 0.047); palm.position.set(-0.034, 0, -0.092);
       lever.add(palm);
@@ -297,8 +297,8 @@ export function createVrScene(canvas, assets) {
         m.position.set(-0.036, -0.012, -0.092).addScaledVector(dir, from + length / 2);
         lever.add(m);
       };
-      arm(0.027, 0.055, gloveDark, 0.014);   // 軍手のそで口
-      arm(0.031, 0.13, 0x1f3566, 0.062);     // 作業着のそで
+      arm(0.027, 0.055, gloveDark, 0.014);   // 手袋の口
+      arm(0.031, 0.13, 0x252f42, 0.062);     // カッパのそで
       for (const m of lever.children.slice(leverParts)) leverHand.add(m);
     }
     lever.add(leverHand);
@@ -385,7 +385,7 @@ export function createVrScene(canvas, assets) {
     sigHand.add(hands.getObjectByName('SignalHand'));
     sigArm.add(hands.getObjectByName('SignalArm'), sigHand);
   } else {
-    const glove = 0xe9e5d8; const gloveDark = 0xcfc9b8;
+    const glove = 0x2456b4; const gloveDark = 0x1d4796;
     const put = (to, geo, color, x, y, z, rz = 0) => {
       const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
       m.position.set(x, y, z); m.rotation.z = rz;
@@ -398,8 +398,8 @@ export function createVrScene(canvas, assets) {
       put(sigHand, new THREE.CapsuleGeometry(0.0105, FINGER[k], 4, 8), k % 2 ? gloveDark : glove, 0.031 - k * 0.0207, 0.1 + FINGER[k] / 2, 0, (k - 1.5) * 0.05);
     }
     put(sigHand, new THREE.CapsuleGeometry(0.012, 0.046, 4, 8), glove, 0.056, 0.058, 0, -0.75);                    // 親指（体の内側＝右）
-    put(sigArm, new THREE.CylinderGeometry(0.031, 0.034, 0.06, 12), gloveDark, 0, -0.022, 0);                      // 軍手のそで口
-    put(sigArm, new THREE.CylinderGeometry(0.038, 0.05, 0.62, 12), 0x1f3566, 0, -0.36, 0);                         // 作業着のそで
+    put(sigArm, new THREE.CylinderGeometry(0.031, 0.034, 0.06, 12), gloveDark, 0, -0.022, 0);                      // 手袋の口
+    put(sigArm, new THREE.CylinderGeometry(0.038, 0.05, 0.62, 12), 0x252f42, 0, -0.36, 0);                         // カッパのそで
     sigArm.add(sigHand);
   }
   sigArm.visible = false;

@@ -200,7 +200,7 @@ export const asphaltSet = once('asphalt', () => {
   return { map: texture(data, S, true), normalMap: normalFrom(h, S, 4) };
 });
 
-// 布の織り目（作業着・軍手）。色は付けず、でこぼこと明るさのむらだけ
+// 布の織り目（誘導員・運転手の服）。色は付けず、でこぼこと明るさのむらだけ
 export const clothSet = once('cloth', () => {
   const S = 128;
   const h = new Float32Array(S * S); const n = tileNoise(S, 8, 3, 101, 0.5);
@@ -208,7 +208,7 @@ export const clothSet = once('cloth', () => {
   const data = colorMap(S, (i, c) => { const v = 208 + h[i] * 46; set(c, v, v, v); });
   return { map: texture(data, S, true), normalMap: normalFrom(h, S, 2.2) };
 });
-// 軍手の編み目
+// 手袋の編み目（誘導員）
 export const knitSet = once('knit', () => {
   const S = 128;
   const h = new Float32Array(S * S); const n = tileNoise(S, 8, 3, 103, 0.5);
@@ -220,4 +220,22 @@ export const knitSet = once('knit', () => {
   const dirt = tileNoise(S, 2, 4, 107, 0.5);
   const data = colorMap(S, (i, c) => { const v = 196 + h[i] * 60; set(c, v, v, v * 0.97); blend(c, 150, 122, 90, ramp(0.5, 0.75, dirt[i]) * 0.5); });
   return { map: texture(data, S, true), normalMap: normalFrom(h, S, 3) };
+});
+// 厚手のゴム手袋：すべり止めの細かいざらつき。色は点ごとの塗りで付ける
+export const rubberSet = once('rubber', () => {
+  const S = 128;
+  const h = tileNoise(S, 24, 3, 109, 0.6); const n = tileNoise(S, 4, 4, 113, 0.55);
+  const data = colorMap(S, (i, c) => { const v = 190 + h[i] * 40 + n[i] * 40; set(c, v, v, v); });
+  return { map: texture(data, S, true), normalMap: normalFrom(h, S, 2.4) };
+});
+// カッパ：つるっとした生地の、ごく細かい目と、くたびれた細い折れじわ
+export const rainSet = once('rain', () => {
+  const S = 256;
+  const a = tileNoise(S, 4, 4, 127, 0.5); const b = tileNoise(S, 5, 4, 131, 0.5); const h = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const i = y * S + x; const line = 1 - Math.min(1, Math.abs(a[i] - 0.5) * 14); const line2 = 1 - Math.min(1, Math.abs(b[i] - 0.5) * 18);
+    h[i] = line * 0.5 + line2 * 0.35 + 0.05 * Math.sin((x / S) * Math.PI * 2 * 64) * Math.sin((y / S) * Math.PI * 2 * 64);
+  }
+  const data = colorMap(S, (i, c) => { const v = 205 + h[i] * 40; set(c, v, v, v); });
+  return { map: texture(data, S, true), normalMap: normalFrom(h, S, 1.6) };
 });
