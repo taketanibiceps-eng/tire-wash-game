@@ -141,7 +141,8 @@ export const soilSet = once('soil', () => {
 });
 
 // 敷鉄板の上面：さび・すり傷・こびりついた泥・ぬれた所。粗さの絵つき（緑＝粗さ、青＝金属らしさ）
-export const plateSet = once('plate', () => {
+// clean：洗浄場の鉄板。泥の膜が無く、さびも薄い（洗う前の床は、きれいに見えるように）
+const makePlate = (clean) => () => {
   const S = 512;
   const rust = tileNoise(S, 4, 6, 61, 0.6); const fine = tileNoise(S, 64, 3, 63, 0.6); const film = tileNoise(S, 3, 5, 67, 0.55); const wet = tileNoise(S, 2, 4, 71, 0.5);
   const scratch = new Float32Array(S * S);
@@ -155,18 +156,20 @@ export const plateSet = once('plate', () => {
   const rough = new Uint8Array(S * S * 4);
   const data = colorMap(S, (i, c) => {
     set(c, 122, 114, 104);                                          // 黒皮のすれた鋼
-    const r = ramp(0.46, 0.62, rust[i]);
-    blend(c, 116, 88, 66, r * 0.6); blend(c, 88, 66, 52, ramp(0.6, 0.74, rust[i]) * 0.5);
+    const r = ramp(0.46, 0.62, rust[i]) * (clean ? 0.22 : 1);
+    blend(c, 116, 88, 66, r * 0.6); blend(c, 88, 66, 52, ramp(0.6, 0.74, rust[i]) * (clean ? 0.08 : 0.5));
     blend(c, 158, 154, 148, scratch[i] * (1 - r) * 0.55);
-    const m = ramp(0.5, 0.64, film[i]);
+    const m = clean ? 0 : ramp(0.5, 0.64, film[i]);
     blend(c, 118, 94, 68, m * 0.65);                             // 乾いた泥の膜
     shade(c, 0.84 + fine[i] * 0.32);
-    const w = ramp(0.54, 0.68, wet[i]);
+    const w = ramp(0.54, 0.68, wet[i]) * (clean ? 0.5 : 1);
     shade(c, 1 - w * 0.22);
     rough[i * 4] = 255; rough[i * 4 + 1] = 255 * mix(mix(0.62, 0.92, Math.max(r, m)), 0.3, w); rough[i * 4 + 2] = 255 * mix(0.16 * (1 - Math.max(r, m)), 0.0, w); rough[i * 4 + 3] = 255;
   });
   return { map: texture(data, S, true), normalMap: normalFrom(h, S, 5), roughnessMap: texture(rough, S, false) };
-});
+};
+export const plateSet = once('plate', makePlate(false));
+export const cleanPlateSet = once('cleanPlate', makePlate(true));
 
 // コンクリート（排水溝のふち・歩道）
 export const concreteSet = once('concrete', () => {

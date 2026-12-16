@@ -3,7 +3,7 @@
 // ガンと水が手の位置から出ること、ボタンや文を空間の板に描くこと。
 
 import * as THREE from '../../vendor/three.module.min.js';
-import { FLOOR } from '../floor.js';
+import { BAY } from './bayfloor.js';
 import { makeLabel } from '../assets.js';
 import { jetAt, ringOffsets, JET } from './jet.js';
 import { layout, hit, wrap } from './panel.js';
@@ -472,7 +472,7 @@ export function createVrScene(canvas, assets) {
 
   let truckX = -28;
   let clock = 0;
-  let floorOffsetX = 0;
+  floorLayer.position.set((BAY.x0 + BAY.x1) / 2, FLOOR_Y, (BAY.z0 + BAY.z1) / 2);   // 現場に固定。ダンプに合わせて動かさない
   const poses = { driver: 'idle', guard: 'idle' };
   const armNow = { guard: ARM.idle, driver: 0 };
   const looks = { guard: { yaw: 0, pitch: 0 }, driver: { yaw: 0, pitch: 0 } };
@@ -611,18 +611,16 @@ export function createVrScene(canvas, assets) {
       if (x !== null) stopLine.position.x = x;
     },
 
-    setFloorLayer({ offsetX, cells }) {
-      floorOffsetX = offsetX;
-      floorLayer.position.set(offsetX + (FLOOR.x0 + FLOOR.x1) / 2, FLOOR_Y, (FLOOR.z0 + FLOOR.z1) / 2);
+    setFloorLayer(cells) {
       const px = floorLayer.userData.pixels;
-      for (let r = 0; r < FLOOR.rows; r++) {
-        const row = FLOOR.rows - 1 - r;
-        for (let c = 0; c < FLOOR.cols; c++) {
-          const a = cells[r * FLOOR.cols + c];
-          const o = (row * FLOOR.cols + c) * 4;
+      for (let r = 0; r < BAY.rows; r++) {
+        const row = BAY.rows - 1 - r;
+        for (let c = 0; c < BAY.cols; c++) {
+          const a = cells[r * BAY.cols + c];
+          const o = (row * BAY.cols + c) * 4;
           const thick = Math.min(1, Math.max(0, a - 1) / 3);
           px[o] = 128 - 66 * thick; px[o + 1] = 86 - 46 * thick; px[o + 2] = 50 - 28 * thick;
-          const alpha = a <= 0 ? 0 : Math.max(0.22, Math.min(0.97, 0.62 * Math.pow(a, 0.5)));
+          const alpha = Math.min(0.97, 0.62 * Math.sqrt(a));   // 0から少しずつ濃くなる（急に現れない）
           px[o + 3] = 255 * alpha;
         }
       }
@@ -642,7 +640,7 @@ export function createVrScene(canvas, assets) {
     },
 
     // 水の当たりを調べる。origin から dir へ、ガンの段階 level で水を出したとき。
-    // 戻り：{ target, dist, jet, ids（当たった泥の区画）, floor（床に当たった位置。洗浄場の中央を0とした x と z）}
+    // 戻り：{ target, dist, jet, ids（当たった泥の区画）, floor（床に当たった位置。現場の x と z）}
     castJet(origin, dir, level) {
       raycaster.set(origin, dir);
       raycaster.far = JET.max + 1;
@@ -659,7 +657,7 @@ export function createVrScene(canvas, assets) {
       let floor = null;
       if (jet.reach) {
         if (id) ids.add(id);
-        if (onFloor) floor = { x: target.x - floorOffsetX, z: target.z };
+        if (onFloor) floor = { x: target.x, z: target.z };
         // まわりの点：水の広がりの中にある、ほかの区画
         basis(dir);
         for (let i = 1; i < RING.length; i++) {

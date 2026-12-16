@@ -6,7 +6,7 @@ import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { soilTexture, asphaltTexture, concreteTexture, labelPlane } from './textures.js';
 import { MOUND, PIT, WASHER, TANK } from './sitelayout.js';
 import { addWideSite } from './sitewide.js';
-import { soilSet, asphaltSet, concreteSet, plateSet } from './realtex.js';
+import { soilSet, asphaltSet, concreteSet, plateSet, cleanPlateSet } from './realtex.js';
 
 const DRAIN_Z = 2.3;             // 排水溝のふたの中心
 const BAY_X0 = -8.9;             // 敷鉄板の左端
@@ -149,7 +149,8 @@ function addWasher(g, washer, tank) {
 
 function buildFromModels(g, site, wide, real, washer) {
   buildTerrain(g, wide ? PIT : null, real);
-  const skin = real ? plateSkin(realMat(plateSet, 1, 1, { standard: true, bump: 0.8, metalness: 1, roughness: 1 })) : null;
+  const plates = (set) => (real ? plateSkin(realMat(set, 1, 1, { standard: true, bump: 0.8, metalness: 1, roughness: 1 })) : null);
+  const skin = plates(plateSet); const baySkin = plates(cleanPlateSet);   // 通路の鉄板／洗浄場の鉄板（はじめは汚れていない）
 
   // 敷鉄板：長いほうを横にして、横6枚×奥行き3枚
   g.add(box(18.6, 0.06, 4.7, lambert(0x4a4640), BAY_X0 + 9.15, 0.03, -0.23)); // 下の砕石
@@ -159,7 +160,7 @@ function buildFromModels(g, site, wide, real, washer) {
       const z = -2.52 + PLATE_SHORT / 2 + row * PLATE_SHORT;
       // 1枚ごとに向きを変えて、同じ模様が並んで見えないようにする
       g.add(place(site, 'SteelPlate', x, PLATE_TOP - 0.022, z, (row + col) % 2 ? Math.PI / 2 : -Math.PI / 2));
-      if (skin) g.add(skin(x, z, PLATE_LONG, PLATE_SHORT));
+      if (baySkin) g.add(baySkin(x, z, PLATE_LONG, PLATE_SHORT));
     }
   }
   // 排水溝：ふたを並べ、その下は暗く。手前にコンクリートのふち

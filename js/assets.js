@@ -321,7 +321,7 @@ function buildPerson({ body, vest, helmet }) {
 
 // farMud：反対の面のタイヤにも泥を付ける（VR版）
 // real：泥・地面・鉄板を、写真に近い質感と立体にする（VR版）
-export async function loadAssets({ farMud = false, wideSite = false, real = false } = {}) {
+export async function loadAssets({ farMud = false, wideSite = false, real = false, floorGrid = FLOOR } = {}) {
   const mudMeshes = new Map();
   const [truckModel, people, site, hands, washer] = await Promise.all([
     loadTruckModel(), real ? tryLoadGlb('people_vr').then((p) => p || tryLoadGlb('people')) : tryLoadGlb('people'), tryLoadGlb('site'), real ? tryLoadGlb('hands') : null, real ? tryLoadGlb('washer_vr') : null]);
@@ -373,17 +373,19 @@ export async function loadAssets({ farMud = false, wideSite = false, real = fals
   stopLine.visible = false;
 
   // 床の泥の層。マスごとの濃さを小さな絵（cols×rows）にして、板1枚に貼る
-  const pixels = new Uint8Array(FLOOR.cols * FLOOR.rows * 4);
-  const floorTexture = new THREE.DataTexture(pixels, FLOOR.cols, FLOOR.rows, THREE.RGBAFormat);
+  const floorW = floorGrid.x1 - floorGrid.x0; const floorD = floorGrid.z1 - floorGrid.z0;
+  const pixels = new Uint8Array(floorGrid.cols * floorGrid.rows * 4);
+  const floorTexture = new THREE.DataTexture(pixels, floorGrid.cols, floorGrid.rows, THREE.RGBAFormat);
   floorTexture.magFilter = THREE.LinearFilter;
   floorTexture.minFilter = THREE.LinearFilter;
   floorTexture.colorSpace = THREE.SRGBColorSpace;
   const floorLayer = new THREE.Mesh(
-    new THREE.PlaneGeometry(FLOOR.x1 - FLOOR.x0, FLOOR.z1 - FLOOR.z0),
-    real ? floorMudMaterial(floorTexture, FLOOR.x1 - FLOOR.x0, FLOOR.z1 - FLOOR.z0)
+    new THREE.PlaneGeometry(floorW, floorD),
+    real ? floorMudMaterial(floorTexture, floorW, floorD)
       : new THREE.MeshBasicMaterial({ map: floorTexture, transparent: true, depthWrite: false }));
   floorLayer.rotation.x = -Math.PI / 2;
   floorLayer.userData.pixels = pixels;
+  floorLayer.name = 'floorMud';
 
   const loaded = { truck: truck.modelLoaded, people: !!((worker || real) && guide), site: !!site, hands: !!hands };
   return { truck, mudMeshes, player, guard, ground: buildGround(site, makeLabel, { wide: wideSite, real, washer }), roadMud, stopLine, floorLayer, hands, loaded };

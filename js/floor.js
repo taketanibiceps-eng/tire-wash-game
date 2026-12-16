@@ -10,11 +10,12 @@ const PUSH = 10;      // 押し流す強さ（1秒あたり。真ん中ほど強
 const TRACE = 0.03;   // これより薄く残った泥は、流れ切ったことにする
 const RIM_SHARE = 0.65; // 押された泥のうち、水の当たる範囲のいちばん奥まで運ばれる割合（残りはすぐ先のマスへ）
 
-export function createFloor() {
-  const { cols, rows, x0, x1, z0, z1 } = FLOOR;
+// grid：マス目の範囲、start：はじめの泥の量（スマホ版は全面に1、VR版は0。vr/bayfloor.js）
+export function createFloor(grid = FLOOR, start = 1) {
+  const { cols, rows, x0, x1, z0, z1 } = grid;
   const cellW = (x1 - x0) / cols;
   const cellD = (z1 - z0) / rows;
-  const cells = new Float64Array(cols * rows).fill(1); // 並びは r * cols + c。r=0 が自分の側
+  const cells = new Float64Array(cols * rows).fill(start); // 並びは r * cols + c。r=0 が自分の側
 
   // 水を (x, z) に dt 秒かける。何か動いたら true。
   // reach：当たる範囲の半径、push：押し流す強さ（ガンの直射〜拡散で変わる）
@@ -58,12 +59,13 @@ export function createFloor() {
   }
 
   return {
+    grid,
     cells,
     sprayAt,
     deposit,
     amountAt: (c, r) => cells[r * cols + c],
     remaining: () => cells.reduce((n, a) => n + (a > 0 ? 1 : 0), 0),
     total: () => cells.reduce((s, a) => s + a, 0),
-    reset() { cells.fill(1); },
+    reset() { cells.fill(start); },
   };
 }

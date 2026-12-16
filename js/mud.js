@@ -37,7 +37,8 @@ function buildZones() {
   return zones;
 }
 
-export function createMud() {
+// drip：洗った泥のうち、下の区画へ流れずに、すぐ床へ落ちる割合（VR版だけ使う。0なら全部が下へ流れる）
+export function createMud({ drip = 0 } = {}) {
   let rotation = 0; // 前へ進む向きのタイヤの回転（度）。画面のタイヤと同じ値を入れる
   let changed = false;
   const zones = buildZones();
@@ -98,8 +99,9 @@ export function createMud() {
     else if (z.amount - moved < TRACE) moved = z.amount;
     z.amount -= moved;
     const targets = thin ? [] : flowTargets(z);
-    if (targets.length === 0) dropped[z.wheel] += moved;
-    for (const [target, share] of targets) target.amount += moved * share;
+    const direct = targets.length === 0 ? moved : moved * drip;
+    dropped[z.wheel] += direct;
+    for (const [target, share] of targets) target.amount += (moved - direct) * share;
     changed = true;
     return true;
   }

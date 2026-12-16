@@ -1,9 +1,9 @@
 // VR版の、部品をつなぐ所。進行（vrflow）の結果を、場面の動きに直す。
 
-import { createTruck, AXLE_X } from '../truck.js';
-import { createFloor } from '../floor.js';
+import { createTruck } from '../truck.js';
+import { createBayFloor, BAY } from './bayfloor.js';
 import { loadAssets } from '../assets.js';
-import { floorLeftover, score, formatTime } from '../score.js';
+import { score, formatTime } from '../score.js';
 import { createSound } from '../sound.js';
 import { nozzleAt, NOZZLE } from '../nozzle.js';
 import { webglAvailable } from '../scene.js';
@@ -37,14 +37,10 @@ const hudHint = document.getElementById('hudHint');
 const WALK_SPEED = 1.6;         // 歩く速さ（m/秒）
 const BUMPER_AHEAD = 3.6;       // 車の位置から先端（バンパー）までの長さ
 const STOP_LINE_ADVANCE = 0.92; // 止める目安（タイヤ約105度ぶん）
-const FLOOR_SHIFT = 0.4;        // 床の泥の範囲を、止めた位置と前へ出した位置の間に合わせる
-const DROP_Z = 1.3;             // タイヤの真下の位置（手前の面。反対の面は −1.3）
-const DROP_SCALE = 0.35;        // タイヤの泥1区画ぶんが、床の1マスに対してどれだけの量か
 const TIME_FULL = 300;          // 時間の点：ここまで満点（仮。人が遊んだ実測で直す）
 const TIME_ZERO = 720;          // 時間の点：ここで0点（仮）
 const SIGNAL_STATES = ['incoming', 'stopping', 'wash1', 'moving', 'short', 'wash2', 'ack', 'exit'];
 const LIVE_STATES = ['incoming', 'stopping', 'moving', 'exit']; // 車が動く場面
-const FLOOR_STATES = ['wash1', 'short', 'wash2', 'ack', 'exit', 'floor'];
 const SIGNAL_LABEL = { 'signal:stop': BUTTON.stop, 'signal:forward': BUTTON.forward, 'signal:done': BUTTON.done };
 
 async function boot() {
@@ -53,8 +49,8 @@ async function boot() {
 
   const truck = createTruck();
   const sides = createSides();
-  const floor = createFloor();
-  const assets = await loadAssets({ farMud: true, wideSite: true, real: true });
+  const floor = createBayFloor();
+  const assets = await loadAssets({ farMud: true, wideSite: true, real: true, floorGrid: BAY });
   const view = createVrScene(canvas, assets);
   const rig = createRig(view, canvas);
   const sound = createSound(window.AudioContext || window.webkitAudioContext || null);
@@ -194,10 +190,11 @@ async function boot() {
         }
         break;
       case 'floor:start':
-        say(rig.vr ? CUE.floorStart : 'ダンプが出ました。床の泥を、排水溝へ向かって洗い流します。', rig.vr ? 14 : 10);
+        if (floor.remaining() === 0) say(CUE.floorNone, 4);      // 床が汚れていない：そのまま結果へ
+        else say(rig.vr ? CUE.floorStart : 'ダンプが出ました。床の泥を、排水溝へ向かって洗い流します。', rig.vr ? 14 : 10);
         break;
       case 'result': {
-        const floorLeft = floorLeftover(floor);
+        const floorLeft = floor.leftover();
         const r = score({ seconds: elapsed, mistakes: flow.mistakes, tireLeft, floorLeft, timeFull: TIME_FULL, timeZero: TIME_ZERO });
         lastResult = { ...r, seconds: elapsed, tireLeft, floorLeft };
         sound.play('result', r.rank);
@@ -348,7 +345,7 @@ async function boot() {
   resize();
 
   view.setTruck({ x: truck.x, wheelDeg: truck.wheelDeg, sideBrake: false });
-  view.setFloorLayer({ offsetX: bayStopX + FLOOR_SHIFT, cells: floor.cells });
+  view.setFloorLayer(floor.cells);
   view.panels.board.set(boardSpec());
 
   // コマ数を見張り、足りないときは影をやめて軽くする（一度だけ）
@@ -503,8 +500,7 @@ async function boot() {
         spraying = true;
         const jet = view.castJet(aim.origin, aim.dir, level);
         for (const id of jet.ids) sides.spray(id, dt, jet.jet.pressure);
-        // 床：車が洗浄場に止まってから（泥の範囲の位置が決まってから）流せる
-        if (jet.floor && FLOOR_STATES.includes(flow.state)) {
+        if (jet.floor) {
           const push = jet.jet.floorPush * drainPush(aim.dir.x, aim.dir.z);
           if (push > 0) floor.sprayAt(jet.floor.x, jet.floor.z, dt, { reach: jet.jet.floorReach, push });
         }
@@ -514,14 +510,9 @@ async function boot() {
       }
 
       if (sides.consumeChanged()) syncMud();
-      // タイヤから落ちた泥は、そのタイヤの真下の床にたまる
-      const fell = sides.takeDropped();
-      for (const [side, z] of [['near', DROP_Z], ['far', -DROP_Z]]) {
-        for (const [wheel, amount] of Object.entries(fell[side])) {
-          if (amount > 0) floor.deposit(truck.x + AXLE_X[wheel] - (bayStopX + FLOOR_SHIFT), z, amount * DROP_SCALE);
-        }
-      }
-      view.setFloorLayer({ offsetX: bayStopX + FLOOR_SHIFT, cells: floor.cells });
+      // タイヤから落ちた泥は、そのタイヤの下から床に広がる（はじめの床は、きれい）
+      floor.drop(sides.takeDropped(), truck.x);
+      view.setFloorLayer(floor.cells);
       if (flow.state === 'floor' && !floorDone && floor.remaining() === 0) {
         floorDone = true;
         setTimeout(() => dispatch('floor:clean'), 1300);

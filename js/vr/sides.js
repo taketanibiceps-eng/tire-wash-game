@@ -5,10 +5,11 @@
 import { createMud } from '../mud.js';
 
 export const FAR = 'far:';
+const DRIP = 0.35;   // 洗いはじめから、床が少しずつ汚れていくように
 
 export function createSides() {
-  const near = createMud();
-  const far = createMud();
+  const near = createMud({ drip: DRIP });
+  const far = createMud({ drip: DRIP });
   const pick = (id) => (id.startsWith(FAR) ? [far, id.slice(FAR.length)] : [near, id]);
   const ids = [...near.zones.map((z) => z.id), ...far.zones.map((z) => FAR + z.id)];
   const amountOf = (mud, id) => mud.zones.find((z) => z.id === id)?.amount ?? 0;
