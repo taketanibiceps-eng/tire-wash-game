@@ -4,7 +4,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { soilTexture, asphaltTexture, concreteTexture, labelPlane } from './textures.js';
-import { MOUND, PIT } from './sitelayout.js';
+import { MOUND, PIT, WASHER, TANK } from './sitelayout.js';
 import { addWideSite } from './sitewide.js';
 import { soilSet, asphaltSet, concreteSet, plateSet } from './realtex.js';
 
@@ -133,7 +133,21 @@ function buildTerrain(g, hole = null, real = false) {
   g.add(flat(60, 0.14, white, 39.6, 0.016, 6.6), flat(60, 0.14, white, 39.6, 0.016, -6.6));
 }
 
-function buildFromModels(g, site, wide, real) {
+// VR版の洗浄機：ホースリールの無い形（ホースは地面に丸めて置く。vr/rope.js）。タンクの蛇口から、水を吸う管をつなぐ
+function addWasher(g, washer, tank) {
+  const m = washer.clone(true);
+  m.position.set(WASHER.x, 0, WASHER.z); m.rotation.y = WASHER.rotY;
+  const c = Math.cos(WASHER.rotY); const s = Math.sin(WASHER.rotY);
+  const at = (x, y, z) => new THREE.Vector3(WASHER.x + x * c + z * s, y, WASHER.z - x * s + z * c);   // 機械の中の位置 → 現場の位置
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(TANK.x, 0.15, TANK.z - 0.352), new THREE.Vector3(TANK.x, 0.07, TANK.z - 0.37), new THREE.Vector3(TANK.x + 0.1, 0.022, TANK.z - 0.5),
+    new THREE.Vector3(TANK.x + 0.55, 0.02, TANK.z - 0.62), new THREE.Vector3(TANK.x + 1.0, 0.02, TANK.z - 0.55), at(0.05, 0.05, -0.52), at(0.2, 0.2, -0.42), at(0.22, 0.27, -0.3), at(0.22, 0.27, -0.18)]);
+  const pipe = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, 0.017, 8), new THREE.MeshPhongMaterial({ color: 0x3f8f5a, specular: 0x2a2f2c, shininess: 20 }));
+  if (tank) tank.rotation.y = Math.PI;
+  addAll(g, [near(m), near(tank), near(pipe)]);
+}
+
+function buildFromModels(g, site, wide, real, washer) {
   buildTerrain(g, wide ? PIT : null, real);
   const skin = real ? plateSkin(realMat(plateSet, 1, 1, { standard: true, bump: 0.8, metalness: 1, roughness: 1 })) : null;
 
@@ -154,7 +168,8 @@ function buildFromModels(g, site, wide, real) {
   g.add(box(18.6, 0.09, 0.7, real ? realMat(concreteSet, 18.6, 0.7) : lambert(0xffffff, { map: concreteTexture(10, 1) }), BAY_X0 + 9.15, 0.045, DRAIN_Z + 0.63));
 
   // 高圧洗浄機と水タンク
-  addAll(g, [near(place(site, 'Washer', -7.6, 0, 3.9, 0.25)), near(place(site, 'WaterTank', -9.0, 0, 3.8))]);
+  if (washer) addWasher(g, washer, place(site, 'WaterTank', TANK.x, 0, TANK.z));
+  else addAll(g, [near(place(site, 'Washer', WASHER.x, 0, WASHER.z, WASHER.rotY)), near(place(site, 'WaterTank', TANK.x, 0, TANK.z))]);
 
   // 仮囲い：奥と、道路との境（wide では、四方を囲む。sitewide.js）
   if (!wide) for (let x = -27; x <= 7; x += 2) g.add(place(site, 'FencePanel', x, 0, -6.6));
@@ -191,9 +206,11 @@ function buildFromModels(g, site, wide, real) {
   // 盛土と遠景
   addAll(g, [
     place(site, 'SoilMound', MOUND.x, 0, MOUND.z, MOUND.rotY, MOUND.scale),
+    place(site, 'TowerCrane', -14, 0, -135, 0.6),
+  ]);
+  if (!wide) addAll(g, [                // VR版の建物は sitetown.js
     place(site, 'BuildingA', -40, 0, -105, 0.1), place(site, 'BuildingB', 6, 0, -92, -0.06), place(site, 'BuildingC', 46, 0, -70, 0.12),
     place(site, 'BuildingB', -84, 0, -112, 0.25), place(site, 'BuildingA', 80, 0, -125, -0.15),
-    place(site, 'TowerCrane', -14, 0, -135, 0.6),
   ]);
 }
 
@@ -218,9 +235,9 @@ function buildFallback(g, makeLabel) {
 }
 
 // wide：VR版の広い現場（現場事務所・掘削・四方の仮囲い）。スマホ版は今までどおり
-export function buildGround(site, makeLabel, { wide = false, real = false } = {}) {
+export function buildGround(site, makeLabel, { wide = false, real = false, washer = null } = {}) {
   const g = new THREE.Group();
   if (!site) { buildFallback(g, makeLabel); return g; }
-  buildFromModels(g, site, wide, real);
+  buildFromModels(g, site, wide, real, washer);
   return mergeStatic(g);
 }

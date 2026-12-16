@@ -15,6 +15,10 @@ export function moundSpanZ(m = MOUND) {
   return { min: m.z - half, max: m.z + half };
 }
 
+// 高圧洗浄機と水タンクの置き場所
+export const WASHER = { x: -7.6, z: 3.9, rotY: 0.25 };
+export const TANK = { x: -9.0, z: 3.8 };
+
 // ---- VR版の現場の広がり（2026-12-09）----
 // 洗浄場の手前（+z。排水溝の側）に現場事務所、奥（−x。ダンプが来るほう）に掘削。四方を仮囲いで囲み、開いているのは車両出入口だけ。
 // スマホ版は、今までどおり（奥の仮囲いと遠くの建物だけ）
@@ -68,3 +72,44 @@ export function sitePanels() {
   for (const z of along(GATE.z1 + 0.1, SITE.z1)) out.push({ x: SITE.x1, z, rotY: -Math.PI / 2 }); // 道路との境（門の手前側）
   return out;
 }
+
+// ---- VR版：囲いの外の町（形は sitetown.js）----
+// type：house 戸建て｜shop 小さなビル｜mansion 集合住宅｜office 事務所ビル｜depot 倉庫
+// x・z：真ん中、w：間口、d：奥行き、f：階数、rot：正面の向き（0 で +z、π で −z、π/2 で +x、−π/2 で −x）、t：色の番号
+const H = Math.PI / 2;
+export const TOWN = [
+  // 洗浄場の奥（−z）：手前に戸建て、うしろに高い建物
+  { type: 'house', x: -35, z: -15, w: 9, d: 8, f: 2, rot: 0, t: 2 }, { type: 'house', x: -24.5, z: -14.5, w: 8, d: 7, f: 2, rot: 0, t: 0 },
+  { type: 'house', x: -14.5, z: -15, w: 9, d: 8, f: 2, rot: 0, t: 1 }, { type: 'house', x: -4.5, z: -14.5, w: 8, d: 7, f: 2, rot: 0, t: 3 },
+  { type: 'house', x: 4.6, z: -15, w: 8, d: 8, f: 2, rot: 0, t: 2 },
+  { type: 'depot', x: -56, z: -20, w: 24, d: 16, f: 2, rot: 0, t: 0 },
+  { type: 'mansion', x: -20, z: -32, w: 24, d: 11, f: 7, rot: 0, t: 0 }, { type: 'office', x: 8, z: -36, w: 18, d: 14.4, f: 8, rot: 0, t: 0 },
+  { type: 'mansion', x: -62, z: -48, w: 30, d: 11, f: 9, rot: 0, t: 2 }, { type: 'office', x: -38, z: -64, w: 21.6, d: 18, f: 13, rot: 0, t: 1 },
+  { type: 'mansion', x: -8, z: -70, w: 36, d: 12, f: 12, rot: 0, t: 1 },
+  // 手前（+z。事務所の裏）
+  { type: 'house', x: 4.5, z: 36, w: 8, d: 8, f: 2, rot: 2 * H, t: 1 }, { type: 'house', x: -5.5, z: 36, w: 9, d: 8, f: 2, rot: 2 * H, t: 0 },
+  { type: 'house', x: -16, z: 36, w: 8, d: 7, f: 2, rot: 2 * H, t: 2 },
+  { type: 'mansion', x: -38, z: 40, w: 24, d: 11, f: 6, rot: 2 * H, t: 1 }, { type: 'depot', x: -67, z: 42, w: 24, d: 16, f: 2, rot: 2 * H, t: 1 },
+  { type: 'office', x: -10, z: 58, w: 18, d: 14.4, f: 9, rot: 2 * H, t: 1 }, { type: 'mansion', x: -44, z: 66, w: 30, d: 12, f: 10, rot: 2 * H, t: 0 },
+  // いちばん奥（−x。掘削の先）
+  { type: 'depot', x: -84, z: 4, w: 20, d: 16, f: 2, rot: H, t: 1 }, { type: 'mansion', x: -86, z: 25, w: 18, d: 11, f: 8, rot: H, t: 2 },
+  { type: 'office', x: -94, z: -20, w: 18, d: 14.4, f: 10, rot: H, t: 0 },
+  // 道路ぞい
+  { type: 'shop', x: 17, z: 17, w: 8, d: 10, f: 5, rot: 2 * H, t: 0 }, { type: 'shop', x: 27, z: 17, w: 9, d: 10, f: 4, rot: 2 * H, t: 1 },
+  { type: 'mansion', x: 46, z: 18.5, w: 24, d: 12, f: 7, rot: 2 * H, t: 2 },
+  { type: 'shop', x: 17, z: -17, w: 9, d: 10, f: 4, rot: 0, t: 2 }, { type: 'office', x: 34, z: -20, w: 18, d: 14.4, f: 6, rot: 0, t: 1 },
+  { type: 'mansion', x: 60, z: -18.5, w: 24, d: 12, f: 8, rot: 0, t: 0 },
+  // 道路の突き当たり
+  { type: 'office', x: 92, z: 2, w: 21.6, d: 14.4, f: 9, rot: -H, t: 0 }, { type: 'mansion', x: 92, z: 29, w: 24, d: 12, f: 11, rot: -H, t: 1 },
+  { type: 'mansion', x: 92, z: -28, w: 30, d: 12, f: 9, rot: -H, t: 2 },
+];
+export function townRect(b) {
+  const side = Math.abs(Math.sin(b.rot)) > 0.5;
+  const w = side ? b.d : b.w; const d = side ? b.w : b.d;
+  return { x0: b.x - w / 2, x1: b.x + w / 2, z0: b.z - d / 2, z1: b.z + d / 2 };
+}
+// 電柱。並びごとに、電線でつなぐ
+export const POLES = [
+  [{ x: 12.5, z: 9.4 }, { x: 37, z: 9.4 }, { x: 62, z: 9.4 }],
+  [{ x: -47.5, z: -9 }, { x: -19.5, z: -9 }, { x: 8.4, z: -9 }],
+];

@@ -5,6 +5,8 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { labelPlane } from './textures.js';
 import { OFFICE, PIT, HAUL, sitePanels } from './sitelayout.js';
+import { addTown, wall, mat as paint, cbox, tint, bounce } from './sitetown.js';
+import { prefabWall, prefabGlass, fanGrille, boardPapers, corrugated } from './facade.js';
 
 const PLATE_SHORT = 1.524;       // 敷鉄板の短いほう
 const PLATE_Y = 0.06;            // 敷鉄板を置く高さ（洗浄場の敷鉄板と同じ）
@@ -69,23 +71,53 @@ function addHaulRoad(g, site, place, skin) {
   }
 }
 
+// 窓ガラス：空の映り込みが、見る向きで変わる
+let glassMat = null;
+function glassPane(g, w, h, x, y, z, rotY, n) {
+  if (!glassMat) glassMat = new THREE.MeshStandardMaterial({ map: prefabGlass(), vertexColors: true, roughness: 0.08, metalness: 0, envMapIntensity: 1.5 });
+  const o = wall(g, glassMat, w, h, w * 2, h * 2, 0xffffff, x, y, z, rotY, (n % 2) * 0.5, (Math.floor(n / 2) % 2) * 0.5);
+  return o;
+}
+// 室外機。正面（羽根のあみ）は、rotY の向き（0 で +z）
+function outdoorUnit(g, x, y, z, rotY) {
+  const u = new THREE.Group();
+  cbox(u, 0.8, 0.58, 0.3, 0xe6e4dc, 0, 0.35, 0); wall(u, paint('fan', fanGrille), 0.78, 0.56, 0.78, 0.56, 0xffffff, 0, 0.35, 0.153);
+  for (const s of [-0.28, 0.28]) cbox(u, 0.09, 0.06, 0.36, 0x5a5d60, s, 0.03, 0);
+  u.position.set(x, y, z); u.rotation.y = rotY; g.add(u);
+}
+
 // ---- 現場事務所（2階建てのプレハブ）----
 function addOffice(g) {
   const { x0, x1, z0, z1, floors, floorH } = OFFICE;
   const W = x1 - x0; const D = z1 - z0; const H = floors * floorH;
   const cx = (x0 + x1) / 2; const cz = (z0 + z1) / 2;
-  g.add(box(W, H, D, C.wall, cx, H / 2, cz));
+  const t = new THREE.Group(); g.add(t);       // 絵を貼る壁・ガラス・室外機（日かげの明るさを、あとでまとめて付ける）
+  const wm = paint('prefab', prefabWall);
+  wall(t, wm, W, H, 1.8, floorH, 0xf4f1e6, cx, H / 2, z0, Math.PI); wall(t, wm, W, H, 1.8, floorH, 0xf4f1e6, cx, H / 2, z1, 0);
+  wall(t, wm, D, H, 1.8, floorH, 0xf4f1e6, x0, H / 2, cz, -Math.PI / 2); wall(t, wm, D, H, 1.8, floorH, 0xf4f1e6, x1, H / 2, cz, Math.PI / 2);
   // 柱（1.8mごと）と、床・軒の帯
   for (let x = x0; x <= x1 + 0.01; x += 1.8) g.add(box(0.09, H, 0.09, C.frame, x, H / 2, z0 - 0.02), box(0.09, H, 0.09, C.frame, x, H / 2, z1 + 0.02));
   for (let z = z0 + 1.8; z < z1 - 0.1; z += 1.8) g.add(box(0.09, H, 0.09, C.frame, x0 - 0.02, H / 2, z), box(0.09, H, 0.09, C.frame, x1 + 0.02, H / 2, z));
   for (const [y, h] of [[0.1, 0.2], [floorH, 0.16], [H - 0.1, 0.22]]) g.add(box(W + 0.12, h, D + 0.12, C.frame, cx, y, cz));
   g.add(box(W + 0.36, 0.08, D + 0.36, C.roof, cx, H + 0.04, cz));
+  // 屋根の折板（波形の鼻先）と、雨どい・たてどい
+  for (let x = x0 - 0.1; x < x1 + 0.1; x += 0.3) cbox(t, 0.16, 0.09, D + 0.5, 0xb9bec2, x, H + 0.12, cz);
+  cbox(t, W + 0.4, 0.1, 0.12, 0xe9e8e2, cx, H - 0.02, z0 - 0.24);
+  for (const x of [x0 + 0.02, x1 - 0.02]) { cbox(t, 0.07, H - 0.1, 0.07, 0xe9e8e2, x, H / 2, z0 - 0.12); for (const y of [0.7, 2.2, 3.9, 5.1]) cbox(t, 0.1, 0.03, 0.12, 0x8f969c, x, y, z0 - 0.1); }
 
   // 窓：枠・ガラス・中の桟。face：付ける面の z、out：外向き（−1 か +1）
-  const windowAt = (x, y, zFace, out) => {
-    g.add(box(1.5, 1.0, 0.05, C.sash, x, y, zFace + out * 0.03));
-    g.add(box(1.38, 0.88, 0.05, C.glass, x, y, zFace + out * 0.045));
-    g.add(box(0.045, 0.88, 0.05, C.sash, x, y, zFace + out * 0.06));
+  // 引き違い：片方のガラス戸が、もう片方の手前に重なる。下に水切り、上に小さなひさし
+  let nth = 0;
+  const windowAt = (x, y, zFace, out, rot = null) => {
+    const w = new THREE.Group(); nth += 1;
+    for (const [bw, bh, bx, by] of [[1.56, 0.06, 0, 0.5], [1.56, 0.06, 0, -0.5], [0.06, 1.0, -0.75, 0], [0.06, 1.0, 0.75, 0]]) cbox(w, bw, bh, 0.1, 0xdfe3e6, bx, by, 0.04);
+    for (const [s, dz] of [[-1, 0.02], [1, 0.05]]) {
+      glassPane(w, 0.7, 0.88, s * 0.36, 0, dz, 0, nth * 2 + (s > 0 ? 1 : 0));
+      cbox(w, 0.045, 0.94, 0.03, 0xc4c9cd, s * 0.02, 0, dz + 0.012); cbox(w, 0.04, 0.94, 0.03, 0xc4c9cd, s * 0.71, 0, dz + 0.012);
+      for (const yy of [-0.45, 0.45]) cbox(w, 0.72, 0.035, 0.03, 0xc4c9cd, s * 0.36, yy, dz + 0.012);
+    }
+    cbox(w, 1.66, 0.03, 0.16, 0xaeb4b9, 0, -0.55, 0.07, 0.25); cbox(w, 1.7, 0.03, 0.2, 0xaeb4b9, 0, 0.58, 0.09, 0.2);
+    w.position.set(x, y, zFace); w.rotation.y = rot === null ? (out < 0 ? Math.PI : 0) : rot; t.add(w);
   };
   const bays = Math.round(W / 1.8);
   const doorBay = Math.floor(bays / 2);
@@ -100,17 +132,25 @@ function addOffice(g) {
   }
   // 出入口（引き戸）と、ひさし、名前の札
   const dx = x0 + 0.9 + doorBay * 1.8;
-  g.add(box(1.6, 2.05, 0.05, C.sash, dx, 1.03, z0 - 0.03), box(0.66, 1.1, 0.05, C.glass, dx - 0.38, 1.35, z0 - 0.045), box(0.66, 1.1, 0.05, C.glass, dx + 0.38, 1.35, z0 - 0.045));
+  for (const s of [-1, 1]) {
+    const dz = z0 - 0.045 - (s > 0 ? 0.035 : 0); cbox(t, 0.82, 2.03, 0.03, 0xcdd2d5, dx + s * 0.39, 1.03, dz + 0.012);
+    glassPane(t, 0.64, 1.05, dx + s * 0.39, 1.35, dz - 0.006, Math.PI, s > 0 ? 1 : 2); cbox(t, 0.64, 0.6, 0.01, 0xb4babe, dx + s * 0.39, 0.42, dz - 0.006); cbox(t, 0.03, 0.2, 0.03, 0x4a4e52, dx + s * 0.08, 1.02, dz - 0.02);
+  }
+  for (const [bw, bh, bx, by] of [[1.72, 0.08, 0, 2.08], [0.07, 2.08, -0.83, 1.04], [0.07, 2.08, 0.83, 1.04]]) cbox(t, bw, bh, 0.12, 0x9aa1a6, dx + bx, by, z0 - 0.05);
+  cbox(t, 0.34, 0.12, 0.12, 0xf6f4ea, dx - 1.25, 2.45, z0 - 0.08);                                           // 入口の明かり
+  cbox(t, 0.36, 0.5, 0.2, 0xd9dcdb, dx + 1.9, 0.62, z0 - 0.12); cbox(t, 0.04, 2.2, 0.04, 0xc9ccca, dx + 1.9, 1.9, z0 - 0.06);      // 電気の箱と、線の管
+  for (const s of [0, 1]) { const f = new THREE.Mesh(tint(new THREE.CylinderGeometry(0.075, 0.075, 0.42, 12), 0xc5241c), paint('flat')); f.position.set(dx - 1.3 - s * 0.2, 0.3, z0 - 0.25); t.add(f); cbox(t, 0.05, 0.08, 0.05, 0x26272a, dx - 1.3 - s * 0.2, 0.55, z0 - 0.25); }   // 消火器
+  for (const k of [0, 3]) outdoorUnit(t, x0 + 0.9 + k * 1.8 + (k ? 0.9 : 0), 0, z0 - 0.45, Math.PI);
   g.add(box(1.9, 0.05, 0.7, C.roof, dx, 2.2, z0 - 0.35), box(1.7, 0.08, 0.5, C.toe, dx, 0.04, z0 - 0.3));
   const name = labelPlane('現場事務所', { width: 1.5, height: 0.32 });
   name.position.set(dx, 2.46, z0 - 0.07); name.rotation.y = Math.PI;
   g.add(name);
   // 妻側（洗浄場の入口のほう）の窓
   for (let f = 0; f < floors; f++) {
-    g.add(box(0.05, 1.0, 1.5, C.sash, x0 - 0.03, f * floorH + 1.6, cz), box(0.05, 0.88, 1.38, C.glass, x0 - 0.045, f * floorH + 1.6, cz));
+    windowAt(x0, f * floorH + 1.6, cz, -1, -Math.PI / 2);
   }
   // 室外機
-  for (const z of [cz - 1.9, cz + 1.9]) g.add(box(0.32, 0.6, 0.8, C.sash, x0 - 0.28, 0.36, z), box(0.3, 0.06, 0.7, C.frame, x0 - 0.28, 0.03, z));
+  for (const z of [cz - 1.9, cz + 1.9]) outdoorUnit(t, x0 - 0.3, 0, z, -Math.PI / 2);
 
   // 外階段（道路側の妻面）：2階の踊り場から、奥（+z）へ下りる
   const sx = x1 + 0.56; const landZ = z0 + 1.0; const rise = 0.2; const run = 0.24; const steps = Math.round(floorH / rise);
@@ -140,12 +180,18 @@ function addOffice(g) {
   const safety = labelPlane('安全第一', { width: 1.5, height: 0.26, bg: '#1e8e4e', fg: '#ffffff' });
   safety.position.set(bx, 2.47, bz - 0.04); safety.rotation.y = Math.PI;
   g.add(safety);
-  for (let k = 0; k < 4; k++) g.add(box(0.68, 0.95, 0.012, C.sheet, bx - 1.2 + k * 0.8, 1.6, bz - 0.036));
+  for (let k = 0; k < 4; k++) wall(t, paint('papers', boardPapers), 0.68, 0.95, 2.72, 0.95, 0xffffff, bx + 1.2 - k * 0.8, 1.6, bz - 0.036, Math.PI, k * 0.25);
+  cbox(t, 3.5, 0.06, 0.3, 0x8f969c, bx, 2.68, bz - 0.06, -0.15);                                             // 掲示板の小さな屋根
 
-  // 仮設トイレ（2基）
+  // 仮設トイレ（2基。波形の壁・戸の取っ手・空き札・換気の筒）
   for (const tx of [-5.1, -4.1]) {
-    g.add(box(0.9, 2.2, 1.1, C.toilet, tx, 1.1, 14.2), box(0.98, 0.06, 1.2, C.white, tx, 2.23, 14.2), box(0.62, 1.8, 0.03, C.door, tx, 0.98, 13.64));
+    const cm = paint('corr', corrugated);
+    for (const [w, rot, ox, oz] of [[0.9, Math.PI, 0, -0.55], [0.9, 0, 0, 0.55], [1.1, -Math.PI / 2, -0.45, 0], [1.1, Math.PI / 2, 0.45, 0]]) wall(t, cm, w, 2.1, 1.6, 6, 0xbfd6dc, tx + ox, 1.15, 14.2 + oz, rot);
+    cbox(t, 0.96, 0.12, 1.16, 0x6f8a94, tx, 0.06, 14.2); cbox(t, 1.0, 0.1, 1.22, 0xf1f3f1, tx, 2.24, 14.2); cbox(t, 0.8, 0.1, 0.9, 0xf1f3f1, tx, 2.33, 14.2);
+    cbox(t, 0.64, 1.86, 0.03, 0xdfeaec, tx, 1.08, 13.63); cbox(t, 0.05, 0.14, 0.05, 0x4a4e52, tx - 0.25, 1.05, 13.6); cbox(t, 0.1, 0.04, 0.02, 0x2a8f57, tx - 0.25, 1.2, 13.61); cbox(t, 0.4, 0.12, 0.02, 0x7d979f, tx, 1.85, 13.61);
+    cbox(t, 0.09, 0.5, 0.09, 0xe7e9e7, tx + 0.32, 2.5, 14.6);
   }
+  bounce(t, 1.75);
 }
 
 // ---- バックホウ。前は +x。boom／arm／bucket は、水平から上向きの角度（度）----
@@ -279,22 +325,6 @@ function addYard(g) {
   for (let row = 0; row < 3; row++) for (let k = 0; k < 8 - row; k++) g.add(cyl(0.0243, 4, C.galv, px, 0.125 + row * 0.045, 25.05 + row * 0.025 + k * 0.05, 'x', 6));
 }
 
-// ---- 囲いの外の建物（どの向きを見ても、町の中だと分かるように）----
-function addTown(g, site, place) {
-  const B = [
-    // 洗浄場の奥（−z）
-    ['BuildingB', -14, -24, 0], ['BuildingC', -44, -22, 0.03], ['BuildingA', -66, -28, -0.05], ['BuildingC', 14, -34, -0.04],
-    // 手前（+z。事務所の裏）
-    ['BuildingB', -52, 46, Math.PI], ['BuildingA', -22, 50, 0.04], ['BuildingC', 6, 44, Math.PI], ['BuildingB', -84, 52, Math.PI + 0.06],
-    // いちばん奥（−x。掘削の先）
-    ['BuildingC', -88, 6, Math.PI / 2], ['BuildingB', -92, 28, Math.PI / 2], ['BuildingA', -94, -16, Math.PI / 2 + 0.05],
-    // 道路ぞい（+x）と、突き当たり
-    ['BuildingC', 28, 20, Math.PI], ['BuildingB', 52, 21, Math.PI], ['BuildingA', 30, -24, 0], ['BuildingB', 58, -22, 0.02],
-    ['BuildingA', 92, 6, -Math.PI / 2], ['BuildingB', 90, -20, -Math.PI / 2], ['BuildingC', 88, 30, -Math.PI / 2],
-  ];
-  for (const [name, x, z, rot] of B) g.add(place(site, name, x, 0, z, rot));
-}
-
 export function addWideSite(g, site, place, skin = null) {
   const add = { add(...items) { for (const it of items) if (it) g.add(it); } };
   addFence(add, site, place);
@@ -302,5 +332,5 @@ export function addWideSite(g, site, place, skin = null) {
   addOffice(add);
   addPit(add, site, place);
   addYard(add);
-  addTown(add, site, place);
+  addTown(add);
 }

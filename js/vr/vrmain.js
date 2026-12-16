@@ -13,7 +13,8 @@ import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, seenForStop, step, SPAWN } from './stand.js';
-import { STEP, BUTTON, MISTAKE, NOTE, INFO, RESULT, PC, CUE, ENTRY_HOW, howTo, helpFor } from './vrtext.js';
+import { hoseGuard, hoseRule, inFront, createWarner } from './hoserule.js';
+import { STEP, BUTTON, MISTAKE, NOTE, INFO, RESULT, PC, CUE, ENTRY_HOW, HOSE_WARN, howTo, helpFor } from './vrtext.js';
 import { keyTarget, keyOf } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
@@ -72,6 +73,7 @@ async function boot() {
   let raised = false;          // VR：左手を上げている
   let armed = true;            // VR：左手の合図を数えるか（文の板などの間に上げていた手は、いちど下げるまで数えない）
   const gesture = createGesture();
+  const warner = createWarner(); // ダンプの前を横切ろうとしたときの警告
   let spraying = false;
   let queue = Promise.resolve();
   let fault = null;            // 途中で起きたエラーの文（はじめの1つ）
@@ -181,6 +183,7 @@ async function boot() {
         break;
       case 'player:reset':
         rig.place(SPAWN.x, SPAWN.z, SPAWN.yawDeg);
+        view.layHose(); warner.reset();
         break;
       case 'road:mud':
         view.setRoadMud(true);
@@ -452,12 +455,30 @@ async function boot() {
       if (notice) { notice.left -= dt; if (notice.left <= 0) notice = null; }
 
       // 歩く・向きを変える
+      let blocked = null;
       const turn = turnStep(inp.turnStick, dt);
       if (turn) rig.turnBy(turn);
       if (inp.moveX || inp.moveZ) {
         const p = head().pos;
-        const next = step({ x: p.x, z: p.z }, { x: p.x + inp.moveX * WALK_SPEED * dt, z: p.z + inp.moveZ * WALK_SPEED * dt }, truck.x);
+        let next = step({ x: p.x, z: p.z }, { x: p.x + inp.moveX * WALK_SPEED * dt, z: p.z + inp.moveZ * WALK_SPEED * dt }, truck.x);
+        // ホース：ダンプの前は横切れない。反対の面では、ホースの長さより先へ行けない
+        const rule = hoseRule(flow.state, truck.sideBrake);
+        if (rule) {
+          const g = hoseGuard({ x: p.x, z: p.z }, next, truck.x, rule);
+          if (g.why) blocked = g.why;
+          next = step({ x: p.x, z: p.z }, g, truck.x);
+        }
         rig.shift(next.x - p.x, next.z - p.z);
+      }
+
+      // 横切ろうとしたら、警告と指導の文を出す（間違いには数えない）。VRで、部屋の中を実際に歩いて入ったときも出す
+      {
+        const p = head().pos; const rule = hoseRule(flow.state, truck.sideBrake);
+        if (rule && inFront(p, truck.x, rule)) blocked = 'front';
+        if (warner.step({ why: rule ? blocked : null, x: p.x, z: p.z }) && !modal) {
+          sound.play('mistake');
+          openModal({ ...HOSE_WARN, buttonRows: [[{ id: 'ok', label: BUTTON.ok }]] });
+        }
       }
 
       for (const ev of truck.update(dt)) {
@@ -516,6 +537,7 @@ async function boot() {
       view.update(0);
     }
     view.stepHand(hidden ? 0 : dt);
+    if (rig.mode !== 'none' && !hidden) view.stepHose(rawDt);
     sound.spray(spraying, level);
     view.panels.board.set(boardSpec());
     drawHud();

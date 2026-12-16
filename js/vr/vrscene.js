@@ -7,7 +7,7 @@ import { FLOOR } from '../floor.js';
 import { makeLabel } from '../assets.js';
 import { jetAt, ringOffsets, JET } from './jet.js';
 import { layout, hit, wrap } from './panel.js';
-import { TRUCK_BOX } from './stand.js';
+import { TRUCK_BOX, clearRatio } from './stand.js';
 import { leverDeg } from './lever.js';
 import { raiseStep, RAISE_HOLD } from './signalhand.js';
 import { NOZZLE } from '../nozzle.js';
@@ -15,6 +15,9 @@ import { GUN_LABEL } from './vrtext.js';
 import { createFollower } from './follow.js';
 import { headStep, sway } from './idle.js';
 import { AXLE_X } from '../truck.js';
+import { createRope } from './rope.js';
+import { createHoseMesh } from './hosemesh.js';
+import { HOSE, groundAt } from './hoserule.js';
 import { mergeGeometries } from '../../vendor/BufferGeometryUtils.js';
 
 const DEG = Math.PI / 180;
@@ -308,6 +311,17 @@ export function createVrScene(canvas, assets) {
   }
   scene.add(gunAnchor);
 
+  // ホース：洗浄機の吐出口 → 隣に丸めた輪 → 地面 → ガンの握りの下
+  const rope = createRope();
+  const hoseMesh = createHoseMesh(rope);
+  hoseMesh.mesh.visible = false;
+  scene.add(hoseMesh.mesh);
+  const HOSE_AT = new THREE.Vector3(0, -0.132, 0.078);      // ガンの握りの下の口（gunAnchor の中での位置）と、出る向き
+  const HOSE_DIR = new THREE.Vector3(0, -0.8, 0.6);
+  const hoseHand = new THREE.Vector3(); const hoseDir = new THREE.Vector3();
+  const hoseBox = { x0: 0, x1: 0, half: HOSE.half };
+  let hoseLaid = false;
+
   // ガンの上の表示（VR）：直射〜拡散の今の段と、切り替え方。ガンを見ると読める向きに立てる
   const gunSign = makeSign({ w: 640, h: 200, widthM: 0.19 });
   gunSign.mesh.position.set(0, 0.085, -0.2);
@@ -523,6 +537,22 @@ export function createVrScene(canvas, assets) {
     cueSign: cueSign.mesh,
     // VR：自分の左手を上げている間は、レバーを握る手の絵を消す
     setHandOff(off) { handOff = !!off; },
+    // ホースを、はじめの形（機械の隣に丸めた形）に置き直す
+    layHose() { hoseLaid = false; },
+    // ホースを進める。ガンの位置が決まってから呼ぶ。遠くへ飛んだとき（立ち位置の置き直し）も、置き直す
+    stepHose(dt) {
+      gunAnchor.updateWorldMatrix(true, false);
+      hoseHand.copy(HOSE_AT).applyMatrix4(gunAnchor.matrixWorld);
+      hoseDir.copy(HOSE_DIR).transformDirection(gunAnchor.matrixWorld);
+      if (!hoseLaid || Math.hypot(hoseHand.x - rope.hand.x, hoseHand.z - rope.hand.z) > 1.5) {
+        rope.lay([{ x: hoseHand.x, z: hoseHand.z }], hoseHand, groundAt, hoseDir);
+        hoseLaid = true; hoseMesh.mesh.visible = true;
+      }
+      hoseBox.x0 = truckX + HOSE.rear; hoseBox.x1 = truckX + HOSE.front;
+      rope.step(dt, hoseHand, hoseDir, { box: hoseBox, ground: groundAt });
+      hoseMesh.update();
+    },
+    rope, hoseMesh: hoseMesh.mesh,
     // 合図の左手を上げる（パソコン）。pose：'stop'｜'forward'｜'done'
     raiseHand(pose) { hand = { pose, left: RAISE_HOLD, amount: hand.pose ? hand.amount : 0 }; },
     get hand() { return { pose: hand.pose, amount: hand.amount, onLever: leverHand.visible }; },
@@ -662,7 +692,7 @@ export function createVrScene(canvas, assets) {
       camera.getWorldDirection(v2);
       const dx = modal.mesh.position.x - v1.x; const dz = modal.mesh.position.z - v1.z;
       const a = Math.atan2(dx, dz) - Math.atan2(v2.x, v2.z);
-      return { offDeg: ((a * 180 / Math.PI + 540) % 360) - 180, dist: Math.hypot(dx, dz) };
+      return { offDeg: ((a * 180 / Math.PI + 540) % 360) - 180, dist: Math.hypot(dx, dz) / modal.mesh.scale.x };
     },
     placeModal() {
       camera.getWorldPosition(v1);
@@ -673,6 +703,11 @@ export function createVrScene(canvas, assets) {
       modal.mesh.position.copy(v1).addScaledVector(v2, 1.5);
       modal.mesh.position.y = Math.max(1.0, v1.y - 0.1);
       modal.mesh.lookAt(v1.x, modal.mesh.position.y, v1.z);
+      // 車体や仮囲いが近いときは、その手前へ寄せて、同じ割合で小さくする（見た目の大きさは同じ）
+      modal.mesh.scale.setScalar(1); modal.mesh.updateMatrixWorld(true);
+      const pts = []; for (const x of [-0.66, 0, 0.66]) for (const y of [-0.48, 0.48]) pts.push(modal.mesh.localToWorld(new THREE.Vector3(x, y, 0)));
+      const k = clearRatio(v1, pts, truckX);
+      if (k < 1) { modal.mesh.position.sub(v1).multiplyScalar(k).add(v1); modal.mesh.scale.setScalar(k); }
     },
     closeModal() { modal.mesh.visible = false; modal.hover(null); },
 

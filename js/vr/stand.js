@@ -61,3 +61,23 @@ export function step(from, to, tx) {
   if (blocked(x, z, tx)) z = from.z;
   return { x, z };
 }
+
+// 目から板の角（points）まで見通せるか。車体か奥の仮囲いに当たるときは、その手前までの割合（0.3〜1）。
+// 板を、この割合だけ目に近づけて同じ割合で小さくすると、見た目の大きさは変わらず、めり込まない
+const FENCE_Z = -6.5; const CAB_TOP = 3.2;
+export function clearRatio(eye, points, truckX) {
+  const box = [[truckX - TRUCK_BOX.rear, truckX + TRUCK_BOX.front, 'x'], [0.2, CAB_TOP, 'y'], [-TRUCK_BOX.half, TRUCK_BOX.half, 'z']];
+  let best = 1;
+  for (const p of points) {
+    let t0 = 0; let t1 = 1; let ok = true;
+    for (const [lo, hi, k] of box) {
+      const d = p[k] - eye[k];
+      if (Math.abs(d) < 1e-9) { if (eye[k] < lo || eye[k] > hi) ok = false; continue; }
+      const a = (lo - eye[k]) / d; const b = (hi - eye[k]) / d;
+      t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+    }
+    if (ok && t0 <= t1 && t0 > 0) best = Math.min(best, t0 * 0.9);
+    if (p.z < FENCE_Z) best = Math.min(best, ((FENCE_Z - eye.z) / (p.z - eye.z)) * 0.9);
+  }
+  return Math.max(0.3, best);
+}
