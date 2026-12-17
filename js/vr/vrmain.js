@@ -1,7 +1,7 @@
 // VR版の、部品をつなぐ所。進行（vrflow）の結果を、場面の動きに直す。
 
 import { createTruck } from '../truck.js';
-import { createBayFloor, BAY } from './bayfloor.js';
+import { createBayFloor } from '../bayfloor.js';
 import { loadAssets } from '../assets.js';
 import { score, formatTime } from '../score.js';
 import { createSound } from '../sound.js';
@@ -49,8 +49,8 @@ async function boot() {
 
   const truck = createTruck();
   const sides = createSides();
-  const floor = createBayFloor();
-  const assets = await loadAssets({ farMud: true, wideSite: true, real: true, floorGrid: BAY });
+  const floor = createBayFloor({ sides: 2 });
+  const assets = await loadAssets({ farMud: true, wideSite: true, real: true });
   const view = createVrScene(canvas, assets);
   const rig = createRig(view, canvas);
   const sound = createSound(window.AudioContext || window.webkitAudioContext || null);
@@ -515,6 +515,7 @@ async function boot() {
       view.setFloorLayer(floor.cells);
       if (flow.state === 'floor' && !floorDone && floor.remaining() === 0) {
         floorDone = true;
+        floor.reset();                          // 見えないほど薄い残りを消す（続けてかけた水で寄り集まり、また汚れに数えられるため）
         setTimeout(() => dispatch('floor:clean'), 1300);
       }
 

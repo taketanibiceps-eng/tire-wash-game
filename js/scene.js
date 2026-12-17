@@ -1,7 +1,7 @@
 // 3Dの場面。配置・カメラ・描画だけを受け持ち、進行の判断はしない。
 
 import * as THREE from '../vendor/three.module.min.js';
-import { FLOOR } from './floor.js';
+import { BAY, paintFloor } from './bayfloor.js';
 import { walkSeconds } from './score.js';
 
 const DEG = Math.PI / 180;
@@ -142,10 +142,9 @@ export function createScene(canvas, assets) {
   const cam = { pos: new THREE.Vector3(), look: new THREE.Vector3(), toPos: new THREE.Vector3(), toLook: new THREE.Vector3(), mode: 'wide', pan: null };
   const WIDE = { pos: new THREE.Vector3(1.5, 4.4, 18.5), look: new THREE.Vector3(1.5, 1.9, 0) };
   // ⑥の立ち位置：排水溝の反対側に立ち、排水溝（画面の奥）へ向かって水をかける
-  let floorOffsetX = 0;
-  function floorView() {
-    const cx = floorOffsetX + (FLOOR.x0 + FLOOR.x1) / 2;
-    return { pos: new THREE.Vector3(cx, 5.0, FLOOR.z0 - 5.6), look: new THREE.Vector3(cx, 0, -1.9) };
+  floorLayer.position.set((BAY.x0 + BAY.x1) / 2, FLOOR_Y, (BAY.z0 + BAY.z1) / 2);   // 現場に固定。ダンプに合わせて動かさない
+  function floorView(cx) {
+    return { pos: new THREE.Vector3(cx, 5.0, BAY.z0 - 5.6), look: new THREE.Vector3(cx, 0, -1.9) };
   }
   function washView() {
     return { pos: new THREE.Vector3(truckX - 0.6, 1.05, 6.4), look: new THREE.Vector3(truckX - 0.6, 0.6, WHEEL_FACE_Z) };
@@ -196,6 +195,7 @@ export function createScene(canvas, assets) {
     camera,
     render() { renderer.render(scene, camera); },
     drawCalls: () => renderer.info.render.calls,
+    floorLayerX: () => floorLayer.position.x,           // 確認用：泥の層の場所（動かない）
     three: { scene, renderer, ground, sun, truck, player, guard }, // 調べもの用
 
     // 重い携帯では影をやめ、粗さを落として軽くする
@@ -239,36 +239,22 @@ export function createScene(canvas, assets) {
 
     setRoadMud(on) { roadMud.visible = on; },
 
-    // 床の泥の層。cells：マスごとの泥の量（floor.js）、deposit：全体の濃さ（0〜1）、offsetX：置く位置
-    setFloorLayer({ offsetX, cells, deposit }) {
-      floorOffsetX = offsetX;
-      floorLayer.position.set(offsetX + (FLOOR.x0 + FLOOR.x1) / 2, FLOOR_Y, (FLOOR.z0 + FLOOR.z1) / 2);
-      const px = floorLayer.userData.pixels;
-      for (let r = 0; r < FLOOR.rows; r++) {
-        // 板を寝かせると、絵の下の行が排水溝の側になる
-        const row = FLOOR.rows - 1 - r;
-        for (let c = 0; c < FLOOR.cols; c++) {
-          const a = cells[r * FLOOR.cols + c];
-          const o = (row * FLOOR.cols + c) * 4;
-          const thick = Math.min(1, Math.max(0, a - 1) / 3); // たまるほど濃い色に
-          px[o] = 128 - 66 * thick; px[o + 1] = 86 - 46 * thick; px[o + 2] = 50 - 28 * thick;
-          const alpha = a <= 0 ? 0 : Math.max(0.22, Math.min(0.97, 0.62 * Math.pow(a, 0.5)));
-          px[o + 3] = 255 * alpha * deposit;
-        }
-      }
+    // 床の泥の層。cells：マスごとの泥の量（bayfloor.js）
+    setFloorLayer(cells) {
+      paintFloor(floorLayer.userData.pixels, cells);
       floorLayer.material.map.needsUpdate = true;
     },
 
-    // 画面の位置 → 床の上の位置（洗浄場の中央を x=0 とした値）
+    // 画面の位置 → 床の上の位置
     floorPoint(clientX, clientY) {
       setPointer(clientX, clientY);
       if (!raycaster.ray.intersectPlane(floorPlane, floorHit)) return null;
-      return { x: floorHit.x - floorOffsetX, z: floorHit.z };
+      return { x: floorHit.x, z: floorHit.z };
     },
 
     // 床の上の位置 → 画面の位置（確認用）
     floorToScreen(x, z) {
-      const v = new THREE.Vector3(x + floorOffsetX, FLOOR_Y, z).project(camera);
+      const v = new THREE.Vector3(x, FLOOR_Y, z).project(camera);
       const rect = canvas.getBoundingClientRect();
       return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
     },
@@ -286,13 +272,14 @@ export function createScene(canvas, assets) {
       return new Promise((resolve) => { moving.resolve = resolve; });
     },
 
-    setCamera(mode) {
+    // floorX：⑥で見る床の真ん中（x）
+    setCamera(mode, floorX = 0) {
       cam.mode = mode;
       cam.pan = null;
       if (mode === 'wide') { cam.toPos.copy(WIDE.pos); cam.toLook.copy(WIDE.look); return Promise.resolve(); }
       if (mode === 'wash') { const v = washView(); cam.toPos.copy(v.pos); cam.toLook.copy(v.look); return Promise.resolve(); }
       // floor：洗浄場の床を斜め上から見る（⑥）
-      if (mode === 'floor') { const v = floorView(); cam.toPos.copy(v.pos); cam.toLook.copy(v.look); return Promise.resolve(); }
+      if (mode === 'floor') { const v = floorView(floorX); cam.toPos.copy(v.pos); cam.toLook.copy(v.look); return Promise.resolve(); }
       // pan：後ろのタイヤから順に3本を映す（6秒）
       return new Promise((resolve) => { cam.pan = { t: 0, resolve }; });
     },

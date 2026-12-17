@@ -3,7 +3,7 @@
 // ガンと水が手の位置から出ること、ボタンや文を空間の板に描くこと。
 
 import * as THREE from '../../vendor/three.module.min.js';
-import { BAY } from './bayfloor.js';
+import { BAY, paintFloor } from '../bayfloor.js';
 import { makeLabel } from '../assets.js';
 import { jetAt, ringOffsets, JET } from './jet.js';
 import { layout, hit, wrap } from './panel.js';
@@ -612,18 +612,7 @@ export function createVrScene(canvas, assets) {
     },
 
     setFloorLayer(cells) {
-      const px = floorLayer.userData.pixels;
-      for (let r = 0; r < BAY.rows; r++) {
-        const row = BAY.rows - 1 - r;
-        for (let c = 0; c < BAY.cols; c++) {
-          const a = cells[r * BAY.cols + c];
-          const o = (row * BAY.cols + c) * 4;
-          const thick = Math.min(1, Math.max(0, a - 1) / 3);
-          px[o] = 128 - 66 * thick; px[o + 1] = 86 - 46 * thick; px[o + 2] = 50 - 28 * thick;
-          const alpha = Math.min(0.97, 0.62 * Math.sqrt(a));   // 0から少しずつ濃くなる（急に現れない）
-          px[o + 3] = 255 * alpha;
-        }
-      }
+      paintFloor(floorLayer.userData.pixels, cells);
       floorLayer.material.map.needsUpdate = true;
     },
 

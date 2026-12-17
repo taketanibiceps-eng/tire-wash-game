@@ -8,18 +8,12 @@ const TIME_ZERO = 420;          // この秒数を超えると、時間の点は
 const CLEAN_MAX = 60;           // きれいさの点（満点）
 const TIME_MAX = 40;            // 時間の点（満点）
 const TIRE_WEIGHT = 0.6;        // 洗い残しの重み：タイヤ6、床4（道路を汚すのはタイヤの泥）
+const UNWASHED = 0.9;           // タイヤの洗い残しがこれ以上なら、洗っていないとみなして E
 const WALK_SPEED = 1.6;         // 歩く速さ（m/秒）
 
 // タイヤの洗い残し（0〜1）。厚くたまった所も、1か所ぶんとして数える
 export function tireLeftover(mud) {
   return mud.zones.reduce((sum, z) => sum + Math.min(1, z.amount), 0) / mud.zones.length;
-}
-
-// 床の洗い残し（0〜1）
-export function floorLeftover(floor) {
-  let sum = 0;
-  for (const a of floor.cells) sum += Math.min(1, a);
-  return sum / floor.cells.length;
 }
 
 // seconds：かかった秒、mistakes：間違いの回数、tireLeft・floorLeft：洗い残し（0〜1）
@@ -32,7 +26,8 @@ export function score({ seconds, mistakes, tireLeft, floorLeft, timeFull = TIME_
   const timePoints = TIME_MAX * Math.min(1, Math.max(0, (timeZero - total) / (timeZero - timeFull)));
   const points = Math.round(cleanPoints + timePoints);
   let rank = 'E';
-  if (points >= 92 && left <= 0.02) rank = 'S';       // S は、ほぼ洗い残しなしが条件
+  if (tireLeft >= UNWASHED) rank = 'E';               // 洗わなければ床も汚れないので、点だけでは D になってしまう
+  else if (points >= 92 && left <= 0.02) rank = 'S';       // S は、ほぼ洗い残しなしが条件
   else if (points >= 82 && left <= 0.08) rank = 'A';  // A は、洗い残しがわずかまで
   else if (points >= 70) rank = 'B';
   else if (points >= 58) rank = 'C';

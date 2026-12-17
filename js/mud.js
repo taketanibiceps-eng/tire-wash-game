@@ -37,7 +37,9 @@ function buildZones() {
   return zones;
 }
 
-// drip：洗った泥のうち、下の区画へ流れずに、すぐ床へ落ちる割合（VR版だけ使う。0なら全部が下へ流れる）
+export const DRIP = 0.35;      // ゲームで使う drip の値。洗いはじめから、床が少しずつ汚れていくように
+
+// drip：洗った泥のうち、下の区画へ流れずに、すぐ床へ落ちる割合（0なら全部が下へ流れる）
 export function createMud({ drip = 0 } = {}) {
   let rotation = 0; // 前へ進む向きのタイヤの回転（度）。画面のタイヤと同じ値を入れる
   let changed = false;

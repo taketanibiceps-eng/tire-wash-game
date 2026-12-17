@@ -2,14 +2,14 @@
 
 import { STEP_LABEL, BUTTON, MISTAKE, INFO, helpFor } from './text.js';
 import { createFlow } from './flow.js';
-import { createTruck, AXLE_X } from './truck.js';
-import { createMud } from './mud.js';
+import { createTruck } from './truck.js';
+import { createMud, DRIP } from './mud.js';
 import { loadAssets } from './assets.js';
 import { createScene, webglAvailable } from './scene.js';
 import { createUI } from './ui.js';
 import { createSpray } from './spray.js';
-import { createFloor } from './floor.js';
-import { tireLeftover, floorLeftover, score, formatTime } from './score.js';
+import { createBayFloor, PHONE } from './bayfloor.js';
+import { tireLeftover, score, formatTime } from './score.js';
 import { createSound } from './sound.js';
 import { debugAllowed } from './debugflag.js';
 
@@ -22,9 +22,7 @@ const STOP_LINE_ADVANCE = 0.92; // 止める目安（タイヤ約105度ぶん）
 const SIGNAL_STATES = ['s1_incoming', 's1_stopping', 's1_stopped', 's3_away', 's3_moving', 's3_short', 's3_stopped', 's5_away', 's5_ack', 's5_exit', 's5_exit_dirty'];
 const APPROACH_STATES = ['s1_incoming', 's1_stopping', 's1_stopped', 's3_stopped', 's5_away'];
 const WASH_STATES = ['s2_wash', 's3_wash', 's6_floor'];
-const FLOOR_SHIFT = 0.4;      // 床の泥の範囲を、止めた位置と前へ出した位置の間に合わせる
-const DROP_Z = 1.3;           // タイヤ（手前側）の真下の位置
-const DROP_SCALE = 0.35;      // タイヤの泥1区画ぶんが、床の1マスに対してどれだけの量か
+const FLOOR_LOOK = 0.7;       // ⑥で見る所：止めた位置と前へ出した位置の、タイヤの下の真ん中
 const SIGNAL_BUTTONS = [
   { event: 'signal:stop', label: BUTTON.stop, kind: 'signal' },
   { event: 'signal:forward', label: BUTTON.forward, kind: 'signal' },
@@ -45,7 +43,7 @@ async function boot() {
   }
 
   const truck = createTruck();
-  const mud = createMud();
+  const mud = createMud({ drip: DRIP });
   const flow = createFlow({
     reachableRemaining: () => mud.reachableRemaining(),
     totalRemaining: () => mud.totalRemaining(),
@@ -54,7 +52,7 @@ async function boot() {
   const assets = await loadAssets();
   const scene = createScene(canvas, assets);
   const ui = createUI(uiRoot, (event) => act(event), { screenPos: (who) => scene.screenPos(who) });
-  const floor = createFloor();
+  const floor = createBayFloor(PHONE);
   const sound = createSound(window.AudioContext || window.webkitAudioContext || null);
   const spray = createSpray(canvas, { scene });
   let elapsed = 0;             // かかった時間（秒）。はじめてから床を洗い終えるまで
@@ -178,11 +176,11 @@ async function boot() {
         }
         break;
       case 'floor:start':
-        scene.setCamera('floor');
+        scene.setCamera('floor', bayStopX + FLOOR_LOOK);
         break;
       case 'result': {
         scene.setCamera('wide');
-        const floorLeft = floorLeftover(floor);
+        const floorLeft = floor.leftover();
         const r = score({ seconds: elapsed, mistakes: flow.mistakes, tireLeft, floorLeft });
         lastResult = { ...r, seconds: elapsed, tireLeft, floorLeft };
         sound.play('result', r.rank);
@@ -303,16 +301,13 @@ async function boot() {
         }
       }
       mud.setRotation(truck.wheelDeg);
-      // 床の泥：はじめは全面に均一。タイヤから落ちた泥がその場所にたまり、⑥で排水溝へ押し流す
       if (mud.consumeChanged()) syncMud();
-      // タイヤから落ちた泥は、そのタイヤの真下の床にたまる
-      const fell = mud.takeDropped();
-      for (const [wheel, amount] of Object.entries(fell)) {
-        if (amount > 0) floor.deposit(truck.x + AXLE_X[wheel] - (bayStopX + FLOOR_SHIFT), DROP_Z, amount * DROP_SCALE);
-      }
-      scene.setFloorLayer({ offsetX: bayStopX + FLOOR_SHIFT, cells: floor.cells, deposit: 1 });
+      // タイヤから落ちた泥は、そのタイヤの下から床に広がる。⑥で排水溝へ押し流す
+      floor.drop({ near: mud.takeDropped() }, truck.x);
+      scene.setFloorLayer(floor.cells);
       if (flow.state === 's6_floor' && !floorDone && floor.remaining() === 0) {
         floorDone = true;
+        floor.reset();                          // 見えないほど薄い残りを消す（続けてかけた水で寄り集まり、また汚れに数えられるため）
         setTimeout(() => dispatch('floor:clean'), 1300);
       }
       spray.update(dt);

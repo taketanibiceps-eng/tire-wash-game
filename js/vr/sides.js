@@ -2,10 +2,9 @@
 // 泥の決まり（mud.js）を、手前の面（near）と反対の面（far）に1つずつ持つ。
 // 反対の面の区画は、名前の頭に「far:」を付けて区別する。
 
-import { createMud } from '../mud.js';
+import { createMud, DRIP } from '../mud.js';
 
 export const FAR = 'far:';
-const DRIP = 0.35;   // 洗いはじめから、床が少しずつ汚れていくように
 
 export function createSides() {
   const near = createMud({ drip: DRIP });

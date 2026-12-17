@@ -5,7 +5,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { SECTOR_DEG } from './mud.js';
-import { FLOOR } from './floor.js';
+import { BAY } from './bayfloor.js';
 import { mudTexture } from './textures.js';
 import { buildGround } from './ground.js';
 import { WHEEL_RADIUS, AXLE_X } from './truck.js';
@@ -321,7 +321,7 @@ function buildPerson({ body, vest, helmet }) {
 
 // farMud：反対の面のタイヤにも泥を付ける（VR版）
 // real：泥・地面・鉄板を、写真に近い質感と立体にする（VR版）
-export async function loadAssets({ farMud = false, wideSite = false, real = false, floorGrid = FLOOR } = {}) {
+export async function loadAssets({ farMud = false, wideSite = false, real = false } = {}) {
   const mudMeshes = new Map();
   const [truckModel, people, site, hands, washer] = await Promise.all([
     loadTruckModel(), real ? tryLoadGlb('people_vr').then((p) => p || tryLoadGlb('people')) : tryLoadGlb('people'), tryLoadGlb('site'), real ? tryLoadGlb('hands') : null, real ? tryLoadGlb('washer_vr') : null]);
@@ -373,9 +373,9 @@ export async function loadAssets({ farMud = false, wideSite = false, real = fals
   stopLine.visible = false;
 
   // 床の泥の層。マスごとの濃さを小さな絵（cols×rows）にして、板1枚に貼る
-  const floorW = floorGrid.x1 - floorGrid.x0; const floorD = floorGrid.z1 - floorGrid.z0;
-  const pixels = new Uint8Array(floorGrid.cols * floorGrid.rows * 4);
-  const floorTexture = new THREE.DataTexture(pixels, floorGrid.cols, floorGrid.rows, THREE.RGBAFormat);
+  const floorW = BAY.x1 - BAY.x0; const floorD = BAY.z1 - BAY.z0;
+  const pixels = new Uint8Array(BAY.cols * BAY.rows * 4);
+  const floorTexture = new THREE.DataTexture(pixels, BAY.cols, BAY.rows, THREE.RGBAFormat);
   floorTexture.magFilter = THREE.LinearFilter;
   floorTexture.minFilter = THREE.LinearFilter;
   floorTexture.colorSpace = THREE.SRGBColorSpace;
