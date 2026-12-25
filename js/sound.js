@@ -23,7 +23,7 @@ export function jingle(rank) {
 // AudioCtor：window.AudioContext（無い環境では null を渡す。そのときは何もしない）
 export function createSound(AudioCtor) {
   let ctx = null;
-  let master = null;
+  let master = null; let fx = null;       // fx：水・エンジンなど、声の後ろで小さくする音
   let sprayFilter = null; let sprayGain = null;
   let engineOsc = null; let engineGain = null;
   let muted = false;
@@ -36,6 +36,7 @@ export function createSound(AudioCtor) {
     master = ctx.createGain();
     master.gain.value = muted ? 0 : 0.9;
     master.connect(ctx.destination);
+    fx = ctx.createGain(); fx.connect(master);
 
     // 水：白い雑音を、帯域を絞って鳴らす
     const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -47,7 +48,7 @@ export function createSound(AudioCtor) {
     sprayFilter.type = 'bandpass';
     sprayGain = ctx.createGain();
     sprayGain.gain.value = 0;
-    noise.connect(sprayFilter); sprayFilter.connect(sprayGain); sprayGain.connect(master);
+    noise.connect(sprayFilter); sprayFilter.connect(sprayGain); sprayGain.connect(fx);
     noise.start();
 
     // エンジン：低いのこぎり波を、こもらせて鳴らす
@@ -58,7 +59,7 @@ export function createSound(AudioCtor) {
     low.type = 'lowpass'; low.frequency.value = 210;
     engineGain = ctx.createGain();
     engineGain.gain.value = 0;
-    engineOsc.connect(low); low.connect(engineGain); engineGain.connect(master);
+    engineOsc.connect(low); low.connect(engineGain); engineGain.connect(fx);
     engineOsc.start();
   }
 
@@ -97,6 +98,9 @@ export function createSound(AudioCtor) {
   return {
     unlock,
     play,
+    get context() { return ctx; },
+    // 先輩が話している間、水とエンジンの音を小さくする
+    duck(on) { if (fx) fx.gain.setTargetAtTime(on ? 0.3 : 1, ctx.currentTime, 0.12); },
     get muted() { return muted; },
     setMuted(on) {
       muted = on;

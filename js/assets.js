@@ -323,10 +323,11 @@ function buildPerson({ body, vest, helmet }) {
 // real：泥・地面・鉄板を、写真に近い質感と立体にする（VR版）
 export async function loadAssets({ farMud = false, wideSite = false, real = false } = {}) {
   const mudMeshes = new Map();
-  const [truckModel, people, site, hands, washer] = await Promise.all([
-    loadTruckModel(), real ? tryLoadGlb('people_vr').then((p) => p || tryLoadGlb('people')) : tryLoadGlb('people'), tryLoadGlb('site'), real ? tryLoadGlb('hands') : null, real ? tryLoadGlb('washer_vr') : null]);
+  const [truckModel, people, site, hands, washer, senpai] = await Promise.all([
+    loadTruckModel(), real ? tryLoadGlb('people_vr').then((p) => p || tryLoadGlb('people')) : tryLoadGlb('people'), tryLoadGlb('site'), real ? tryLoadGlb('hands') : null, real ? tryLoadGlb('washer_vr') : null, real ? tryLoadGlb('senpai') : null]);
   if (real && people) dress(people);
   if (hands) dress(hands);
+  if (senpai) { dress(senpai); senpai.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); }
   if (people) people.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   const truck = buildTruck(mudMeshes, truckModel, people, farMud, real);
 
@@ -387,6 +388,6 @@ export async function loadAssets({ farMud = false, wideSite = false, real = fals
   floorLayer.userData.pixels = pixels;
   floorLayer.name = 'floorMud';
 
-  const loaded = { truck: truck.modelLoaded, people: !!((worker || real) && guide), site: !!site, hands: !!hands };
-  return { truck, mudMeshes, player, guard, ground: buildGround(site, makeLabel, { wide: wideSite, real, washer }), roadMud, stopLine, floorLayer, hands, loaded };
+  const loaded = { truck: truck.modelLoaded, people: !!((worker || real) && guide), site: !!site, hands: !!hands, senpai: !!senpai };
+  return { truck, mudMeshes, player, guard, ground: buildGround(site, makeLabel, { wide: wideSite, real, washer }), roadMud, stopLine, floorLayer, hands, senpai, loaded };
 }

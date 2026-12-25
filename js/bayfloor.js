@@ -56,6 +56,8 @@ export function createBayFloor({ sides = 1, amount: rich = 1, spread = 1 } = {})
         }
       }
     },
+    // 練習のあと：床の泥を、少しずつ流して無くす
+    drain(dt) { const k = Math.exp(-0.7 * dt); for (let i = 0; i < cells.length; i++) cells[i] = cells[i] * k < 0.02 ? 0 : cells[i] * k; },
     reset() { floor.reset(); for (const key of Object.keys(fallen)) delete fallen[key]; },
     remaining: () => cells.reduce((n, a) => n + (a >= DIRTY ? 1 : 0), 0),
     // 床の洗い残し（0〜1）。タイヤの泥を全部落として、床を流さないときが 1

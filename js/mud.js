@@ -128,6 +128,10 @@ export function createMud({ drip = 0 } = {}) {
       changed = false;
       return was;
     },
+    // そのタイヤの洗い残し（0〜1）
+    wheelLeft(wheel) { const list = zones.filter((z) => z.wheel === wheel); return list.reduce((s, z) => s + Math.min(1, z.amount), 0) / list.length; },
+    // 挙げたタイヤのほかは、きれいにしておく（練習の車）
+    keepOnly(wheels) { for (const z of zones) if (!wheels.includes(z.wheel)) z.amount = 0; changed = true; },
     reset() {
       rotation = 0;
       for (const z of zones) z.amount = 1;

@@ -30,6 +30,8 @@ export function createSides() {
       for (const mud of [near, far]) for (const z of mud.zones) sum += Math.min(1, z.amount);
       return sum / ids.length;
     },
+    wheelLeft: (side, wheel) => (side === 'far' ? far : near).wheelLeft(wheel),
+    keepOnly(side, wheels) { near.keepOnly(side === 'near' ? wheels : []); far.keepOnly(side === 'far' ? wheels : []); },
     takeDropped: () => ({ near: near.takeDropped(), far: far.takeDropped() }),
     consumeChanged() {
       const a = near.consumeChanged(); const b = far.consumeChanged();

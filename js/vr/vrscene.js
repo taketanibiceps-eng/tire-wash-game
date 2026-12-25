@@ -17,6 +17,8 @@ import { headStep, sway } from './idle.js';
 import { AXLE_X } from '../truck.js';
 import { createRope } from './rope.js';
 import { createHoseMesh } from './hosemesh.js';
+import { createWater } from './water.js';
+import { createSenpai } from './senpai.js';
 import { HOSE, groundAt } from './hoserule.js';
 import { mergeGeometries } from '../../vendor/BufferGeometryUtils.js';
 
@@ -245,6 +247,7 @@ export function createVrScene(canvas, assets) {
 
   // ガン：握り→黒い管→つなぎ目（下にグリップレバー）→銀の管（黄色の帯）→赤いノズル。gunAnchor の −Z が水の飛ぶ向き
   const gunAnchor = new THREE.Group();
+  const api0 = {};                   // 先輩のガンにも使う部品
   const lever = new THREE.Group();   // グリップレバー。根もとを軸に、前後へ振れる
   const leverHand = new THREE.Group(); // レバーを握る左手（合図で手を上げている間は消す）
   const LEVER_AT = 0.385;            // 握りからレバーの根もとまで（黒い管と先の管のつなぎ目）
@@ -253,7 +256,8 @@ export function createVrScene(canvas, assets) {
     const gun = new THREE.Group();
     lever.position.set(0, LEVER_AT, -0.02);
     if (hands) {                     // 作り込んだ部品（models/hands）
-      gun.add(hands.getObjectByName('Gun'), hands.getObjectByName('TriggerHand'));
+      api0.gun = hands.getObjectByName('Gun'); api0.hand = hands.getObjectByName('TriggerHand');
+      gun.add(api0.gun, api0.hand);
       lever.add(hands.getObjectByName('Lever'));
       leverHand.add(hands.getObjectByName('LeverHand'));
     } else {                         // 部品が読めないときの、仮の形
@@ -381,7 +385,7 @@ export function createVrScene(canvas, assets) {
       let size = 84; let rows = [];     // 短い文は大きく、長い文は2行に入るまで小さく
       for (let tries = 0; tries < 8; tries++) {
         rows = wrap(text, Math.floor((w - 56) / size));
-        if (rows.length <= 2) break;
+        if (rows.length === 1 || (rows.length === 2 && rows[1].length > 4)) break;     // 2行目に数文字だけ残るときは、もう少し小さくして1行に
         size *= 0.9;
       }
       ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
@@ -423,26 +427,9 @@ export function createVrScene(canvas, assets) {
   let hand = { pose: null, left: 0, amount: 0 }; let handClock = 0;
   let handOff = false;      // VR：自分の左手を上げている間は、レバーを握る手の絵を消す
 
-  // 水：口から当たる範囲へ向けて、放射状に広がる筋と水滴
-  const water = new THREE.Group();
-  water.visible = false;
-  const STREAKS = 18;
-  const streakGeo = new THREE.CylinderGeometry(0.022, 0.004, 1, 5);
-  const streakMat = new THREE.MeshBasicMaterial({ color: 0xf2fbff, transparent: true, opacity: 0.8, depthWrite: false });
-  const dropGeo = new THREE.SphereGeometry(0.035, 6, 4);
-  const dropMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 });
-  const mist = new THREE.Mesh(
-    new THREE.CylinderGeometry(1, 0.02, 1, 18, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xe8f6ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
-  water.add(mist);
-  const streaks = []; const drops = [];
-  for (let i = 0; i < STREAKS; i++) {
-    const line = new THREE.Mesh(streakGeo, streakMat);
-    const drop = new THREE.Mesh(dropGeo, dropMat);
-    streaks.push(line); drops.push(drop);
-    water.add(line, drop);
-  }
-  scene.add(water);
+  // 水：自分のガンと、先輩のガン
+  const water = createWater(); const water2 = createWater();
+  scene.add(water.group, water2.group);
 
   // 板：左手に持つ板（board）と、目の前に出す板（modal）
   const board = makePanel('board', { w: 680, h: 600, widthM: 0.34, fontPx: 30 });
@@ -467,6 +454,10 @@ export function createVrScene(canvas, assets) {
   cross.position.set(0, 0, -0.6); cross.renderOrder = 11; cross.visible = false;
   camera.add(cross);
 
+  // 練習で横につく先輩
+  const senpai = createSenpai({ model: assets.senpai, gunParts: hands ? { gun: api0.gun, hand: api0.hand, lever } : null, water: water2 });
+  scene.add(senpai.root, senpai.hose);
+
   // 吹き出し（運転手・誘導員）
   const bubbles = [];
 
@@ -478,7 +469,6 @@ export function createVrScene(canvas, assets) {
   const looks = { guard: { yaw: 0, pitch: 0 }, driver: { yaw: 0, pitch: 0 } };
   const driverHead = truck.driver.getObjectByName('Driver_Head');
   let idleClock = 0;
-  const jetState = { on: false, tip: new THREE.Vector3(), target: new THREE.Vector3(), radius: 0.1 };
   const UP = new THREE.Vector3(0, 1, 0);
   const raycaster = new THREE.Raycaster();
   const mudList = [...mudMeshes.values()];
@@ -486,7 +476,6 @@ export function createVrScene(canvas, assets) {
   const RING = ringOffsets();
   const v1 = new THREE.Vector3(); const v2 = new THREE.Vector3(); const v3 = new THREE.Vector3();
   const axisU = new THREE.Vector3(); const axisV = new THREE.Vector3();
-  const streakEnd = new THREE.Vector3(); const streakDir = new THREE.Vector3();
 
   // 向き dir に垂直な2本の軸（水の広がる面）
   function basis(dir) {
@@ -604,6 +593,7 @@ export function createVrScene(canvas, assets) {
       m.material.color.copy(m.userData.baseColor).multiplyScalar(1 - 0.5 * thick);
     },
 
+    senpai,
     setRoadMud(on) { roadMud.visible = on; },
 
     setStopLine(x) {
@@ -662,10 +652,10 @@ export function createVrScene(canvas, assets) {
 
     // 水を描く。tip：ガンの口、target：当たる所、radius：当たる範囲の半径
     showJet(tip, target, radius) {
-      jetState.on = true;
-      jetState.tip.copy(tip); jetState.target.copy(target); jetState.radius = radius;
+      water.show(tip, target, radius);
     },
-    hideJet() { jetState.on = false; },
+    hideJet() { water.hide(); },
+    water2,
 
     // 目の前に板を出す（頭の向いている先 1.5m、目の少し下）
     openModal(spec) {
@@ -761,32 +751,7 @@ export function createVrScene(canvas, assets) {
         }
       }
 
-      water.visible = jetState.on;
-      if (jetState.on) {
-        const tip = jetState.tip; const to = jetState.target; const r = jetState.radius;
-        v1.copy(to).sub(tip);
-        const len = Math.max(0.05, v1.length());
-        v1.normalize();
-        basis(v1);
-        mist.position.copy(tip).add(to).multiplyScalar(0.5);
-        mist.scale.set(r, len, r);
-        mist.quaternion.setFromUnitVectors(UP, v1);
-        streakMat.opacity = 0.55 + 0.35 * Math.max(0, 1 - r / 0.5);
-        for (let i = 0; i < STREAKS; i++) {
-          const angle = (i / STREAKS) * Math.PI * 2 + 0.25 * Math.sin(clock * 5 + i * 1.7);
-          const reachOut = i === 0 ? 0 : [1, 0.55, 0.8, 0.3][i % 4];
-          streakEnd.copy(to).addScaledVector(axisU, Math.cos(angle) * r * reachOut).addScaledVector(axisV, Math.sin(angle) * r * reachOut);
-          streakDir.copy(streakEnd).sub(tip);
-          const l = streakDir.length();
-          streakDir.normalize();
-          streaks[i].position.copy(tip).addScaledVector(streakDir, l / 2);
-          streaks[i].scale.set(1, l, 1);
-          streaks[i].quaternion.setFromUnitVectors(UP, streakDir);
-          const t = (clock * 2.8 + i * 0.37) % 1;
-          drops[i].position.copy(tip).addScaledVector(streakDir, l * t);
-          drops[i].scale.setScalar(0.5 + t);
-        }
-      }
+      water.update(dt); water2.update(dt);
     },
   };
 

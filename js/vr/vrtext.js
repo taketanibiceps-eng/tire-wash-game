@@ -10,7 +10,7 @@ const L5 = '④ 合図して出場';
 const L6 = '⑤ 床の泥を排水溝へ流す';
 
 export const STEP = {
-  intro: '', incoming: L1, stopping: L1, wash1: L2, moving: L3, short: L3, wash2: L34, ack: L5, exit: L5, floor: L6, result: '',
+  intro: '', lesson: '練習（先輩に教わる）', incoming: L1, stopping: L1, wash1: L2, moving: L3, short: L3, wash2: L34, ack: L5, exit: L5, floor: L6, result: '',
 };
 
 export const BUTTON = {
@@ -80,42 +80,10 @@ export const ENTRY_HOW = [
   '歩く：左のスティック　　向きを変える：右のスティックを左右',
   '合図：左手を上げて止める＝「止まれ」「洗浄完了」　左手で手招き＝振っている間だけ前へ出る',
   '直射〜拡散：左手を前に倒す＝直射　後ろに倒す＝拡散',
+  'はじめに、先輩が横について教えます。練習を飛ばす：右手の A ボタンを長押し',
 ];
 // VR：ガンの上の表示（直射〜拡散の今の段と、切り替え方）
 export const GUN_LABEL = { left: '直射', right: '拡散', how: '左手を　前に倒す ◀　▶ 後ろに倒す' };
-
-// 操作の説明（はじめの板）
-export function howTo(vr) {
-  if (vr) {
-    return [
-      '歩く：左のスティック　　向きを変える：右のスティックを左右',
-      '水を出す：右手のガンを向けて、引き金を引く',
-      '直射〜拡散：左手を、前に倒すと直射、後ろに倒すと拡散、まっすぐで中間（ガンの上の表示で確かめます）',
-      '合図：左手を肩より上に上げます。上げたまま止めると「止まれ」「洗浄完了」。手招きすると、振っている間だけ前へ出て、やめると止まります',
-    ];
-  }
-  return [
-    '見まわす：マウスを動かす　　歩く：W A S D キー',
-    '水を出す：洗う所を画面の真ん中の丸に合わせ、左クリックを押したまま',
-    '直射〜拡散：数字キー 1〜5',
-    '合図：Z＝止まれ　X＝少し前へ　C＝洗浄完了',
-    '操作は、画面の左下にいつも出ています。',
-  ];
-}
-
-// パソコンで試すとき、画面にいつも出しておく操作の一覧
-export const PC = {
-  guide: [
-    ['マウス', '見まわす（Q・E キーでも回せます）'],
-    ['W A S D', '歩く'],
-    ['左クリック', '押している間、水が出る'],
-    ['1〜5', 'ガンの切り替え（1 直射 〜 5 拡散）'],
-  ],
-  signal: (label) => `合図「${label}」`,
-  esc: ['Esc', 'マウスを外す'],
-  hintModal: 'クリック または Enter キーで進みます',
-  hintLock: '画面をクリックすると、マウスで見まわせます',
-};
 
 export const RESULT = {
   title: BASE_RESULT.title,
@@ -130,6 +98,7 @@ export const RESULT = {
 export function helpFor(state, { vr = true } = {}) {
   const fire = vr ? 'ガンを向けて引き金を引く' : '画面の真ん中を向けて左クリックを押す';
   const lines = [];
+  if (state === 'lesson') lines.push('先輩がやってみせます。そのあと、同じようにやってみます。', vr ? '練習を飛ばすときは、右手の A ボタンを長押しします。' : '練習を飛ばすときは、P キーを押します。');
   if (state === 'incoming') lines.push('ダンプが入ってきます。「止まれ」の合図を出して、洗浄場で止めます。', SEEN);
   if (state === 'stopping') lines.push('運転手が止まるのを待ちます。サイドブレーキを引いてから近づきます。');
   if (state === 'wash1') {

@@ -14,14 +14,16 @@ import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { inDanger, seenByDriver, seenForStop, step, SPAWN } from './stand.js';
 import { hoseGuard, hoseRule, inFront, createWarner } from './hoserule.js';
-import { STEP, BUTTON, MISTAKE, NOTE, INFO, RESULT, PC, CUE, ENTRY_HOW, HOSE_WARN, howTo, helpFor } from './vrtext.js';
-import { keyTarget, keyOf } from './keys.js';
+import { STEP, BUTTON, MISTAKE, NOTE, INFO, RESULT, CUE, ENTRY_HOW, HOSE_WARN, helpFor } from './vrtext.js';
+import { keyTarget } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
 import { triggerCloses, shouldReplace } from './follow.js';
 import { createFpsMeter, fpsLine } from './fps.js';
 import { turnStep } from './turn.js';
 import { debugAllowed } from '../debugflag.js';
+import { createPractice } from './practice.js';
+import { mayStay } from './lesson.js';
 
 const canvas = document.getElementById('stage');
 const startBox = document.getElementById('start');
@@ -29,10 +31,6 @@ const startMsg = document.getElementById('startMsg');
 const btnVr = document.getElementById('enterVr');
 const btnPc = document.getElementById('enterPc');
 const howMsg = document.getElementById('howMsg');
-const hudBox = document.getElementById('pcHud');
-const hudState = document.getElementById('hudState');
-const hudKeys = document.getElementById('hudKeys');
-const hudHint = document.getElementById('hudHint');
 
 const WALK_SPEED = 1.6;         // 歩く速さ（m/秒）
 const BUMPER_AHEAD = 3.6;       // 車の位置から先端（バンパー）までの長さ
@@ -64,6 +62,7 @@ async function boot() {
   let busy = false;            // 合図のあとの動きの間は、次の合図を受けない
   let floorDone = false;
   let exitWaiter = null;
+  let fromLesson = false;      // 練習から、そのまま本番に入った
   let modal = null;            // 目の前に出している板（開いている間は時間を止める）
   let notice = null;           // 板に出す一言 { text, left }
   let raised = false;          // VR：左手を上げている
@@ -94,10 +93,15 @@ async function boot() {
   const flow = createVrFlow({
     seen: seenNow,
     advanceDeg: () => truck.advanceDeg,
+    practice: () => practice.active,
   });
+  // 本番の前の練習（先輩が横で教える）
+  const practice = createPractice({ view, truck, sides, floor, flow, sound, dispatch: (e) => dispatch(e) });
+  practice.load();
 
   function syncMud() { for (const id of sides.ids()) view.setMud(id, sides.amount(id)); }
-  function say(text, seconds = 6) { notice = { text, left: seconds }; }
+  // 練習の間は、先輩のせりふを出すので、場面の一言は出さない
+  function say(text, seconds = 6) { if (!practice.active) notice = { text, left: seconds }; }
 
   // 目の前に板を出して、ボタンが押されるのを待つ
   // VR：板のボタンを指さなくても、右手の引き金で進める（その案内を、板の下に足す）
@@ -128,18 +132,20 @@ async function boot() {
       if (rig.vr) lines.push({ text: INFO.signalHow, color: '#ffe07a' });
     }
     const signals = SIGNAL_STATES.includes(s) && !busy && signalAllowed(rig.mode, raised);
+    const ok = (id) => signals && practice.allows(id);
     // VRでは、合図は左手の動きで出す（板に合図のボタンは無い）。パソコンは、キー（Z・X・C）
     const rows = [rig.vr ? [] : [
-      { id: 'signal:stop', label: BUTTON.stop, kind: 'signal', disabled: !signals },
-      { id: 'signal:forward', label: BUTTON.forward, kind: 'signal', disabled: !signals },
-      { id: 'signal:done', label: BUTTON.done, kind: 'signal', disabled: !signals },
+      { id: 'signal:stop', label: BUTTON.stop, kind: 'signal', disabled: !ok('signal:stop') },
+      { id: 'signal:forward', label: BUTTON.forward, kind: 'signal', disabled: !ok('signal:forward') },
+      { id: 'signal:done', label: BUTTON.done, kind: 'signal', disabled: !ok('signal:done') },
     ], [{ id: 'help', label: BUTTON.help, kind: 'plain' }]];
     if (s === 'floor') rows[1].push({ id: 'finish', label: BUTTON.finish, kind: 'act' });
-    return { title: STEP[s] || INFO.title, lines, buttonRows: rows };
+    return { title: practice.active ? STEP.lesson : STEP[s] || INFO.title, lines, buttonRows: rows };
   }
 
   // flow が返した effects を、順に場面の動きへ直す
   async function runEffect(effect) {
+    if (effect === 'truck:practice') { sides.keepOnly('near', ['front', 'rear1']); syncMud(); return; }   // 練習の車：手前の2本だけ泥が付いている
     if (effect.startsWith('truck:')) {
       const name = effect.slice(6);
       truck.command(name);
@@ -151,12 +157,14 @@ async function boot() {
       // 出場：タイヤに残した泥は、道路に落ちる
       if (name === 'exit' && flow.state === 'exit') {
         tireLeft = sides.leftover();
-        if (tireLeft > 0.03) view.setRoadMud(true);
+        if (tireLeft > 0.03 && !practice.active) view.setRoadMud(true);
       }
       return;
     }
     if (effect.startsWith('mistake:')) {
       const code = effect.slice(8);
+      // 練習の間は、間違いの板を出さない。先輩が声をかける
+      if (practice.active) { if (code === 'nearMoving' || code === 'approachEarly') practice.danger(); return; }
       sound.play('mistake');
       await openModal({ title: '間違い', lines: [MISTAKE[code]], buttonRows: [[{ id: 'ok', label: BUTTON.ok }]] });
       if (code === 'noStop') view.setRoadMud(false);
@@ -166,7 +174,7 @@ async function boot() {
       case 'driver:ack':
         view.pose('driver', 'ack');
         sound.play('ack');
-        view.bubble('driver', INFO.driverAck, 1500);
+        if (!practice.active) view.bubble('driver', INFO.driverAck, 1500);      // 練習の間は、文字を出さない
         // 「洗浄完了」が通った：泥を残したまま出すときは、知らせる（止めない。残した分は、結果の点が下がる）
         if (flow.state === 'ack') { const left = Math.round(sides.leftover() * 100); if (left >= 1) say(NOTE.leftover(left), 8); }
         setTimeout(() => view.pose('driver', 'idle'), 1300);
@@ -174,13 +182,17 @@ async function boot() {
       case 'guard:ok':
         view.pose('guard', 'ok');
         sound.play('ack');
-        view.bubble('guard', INFO.guardOk, 2600);
+        if (!practice.active) view.bubble('guard', INFO.guardOk, 2600);
         setTimeout(() => view.pose('guard', 'idle'), 4000);
         break;
-      case 'player:reset':
+      case 'player:reset': {
+        // 練習から本番へ：もう合図の位置にいるときは、そのまま（急に景色を動かさない）
+        const p = head().pos;
+        if (fromLesson && mayStay(p)) break;
         rig.place(SPAWN.x, SPAWN.z, SPAWN.yawDeg);
         view.layHose(); warner.reset();
         break;
+      }
       case 'road:mud':
         view.setRoadMud(true);
         // ①で止めなかったとき：道路へ出ていく所まで見せてから、文を出す
@@ -217,6 +229,7 @@ async function boot() {
   function dispatch(event) {
     const before = flow.state;
     const beforeX = truck.x;
+    if (event === 'lesson:begin') { fromLesson = true; notice = null; } else if (event === 'retry' || event === 'start') fromLesson = false;
     const result = flow.dispatch(event);
     if (flow.state === 'moving' && before !== 'moving') advanceFromX = beforeX;
     // 道路の泥は、間違いの文より先に見せる
@@ -251,6 +264,7 @@ async function boot() {
       return;
     }
     if (busy) return;
+    if (SIGNAL_LABEL[id] && !practice.allows(id)) return;               // 練習：その場面で教えている合図だけ受ける
     if (SIGNAL_LABEL[id] && !signalAllowed(rig.mode, raised)) return;   // VR：左手を上げていない合図は、通さない
     if (SIGNAL_LABEL[id]) {
       sound.play('whistle');
@@ -264,6 +278,7 @@ async function boot() {
   // パソコン：キーで、板のボタンと同じことをする
   function pressKey(code) {
     if (rig.mode !== 'desktop') return false;
+    if (code === 'KeyP' && practice.active && !modal) { practice.skip(); return true; }
     const t = keyTarget(code, { board: boardSpec(), modal: modal ? modal.spec : null, modalAgeMs: modal ? performance.now() - modal.at : Infinity });
     if (!t) return false;
     click(t.panel, t.id);
@@ -271,36 +286,11 @@ async function boot() {
   }
   window.addEventListener('keydown', (ev) => { if (!ev.repeat && pressKey(ev.code)) ev.preventDefault(); });
 
-  // パソコン：今の手順と操作の一覧を、画面にいつも出す（パソコンでは、合図の板は出さない）
-  let hudKey = '';
-  const div = (cls, text) => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text; return d; };
-  function drawHud() {
-    const on = rig.mode === 'desktop';
-    hudBox.hidden = !on;
-    if (!on) return;
-    const spec = boardSpec();
-    const rows = spec.buttonRows.flat().filter((b) => keyOf(b.id));
-    const hint = modal ? PC.hintModal : (document.pointerLockElement === canvas ? '' : PC.hintLock);
-    const key = JSON.stringify([spec.title, spec.lines, rows.map((b) => [b.id, !!b.disabled]), hint]);
-    if (key === hudKey) return;
-    hudKey = key;
-    hudState.replaceChildren(div('t', spec.title), ...spec.lines.map((l) => {
-      const d = div('', typeof l === 'string' ? l : l.text);
-      if (l.color) d.style.color = l.color;
-      if (l.bold) d.style.fontWeight = 'bold';
-      return d;
-    }));
-    const list = [...PC.guide.map(([k, v]) => [k, v, false])];
-    for (const b of rows) list.push([keyOf(b.id), b.kind === 'signal' ? PC.signal(b.label) : b.label, !!b.disabled]);
-    list.push([...PC.esc, false]);
-    hudKeys.replaceChildren(...list.flatMap(([k, v, off]) => [div(off ? 'k off' : 'k', k), div(off ? 'off' : '', v)]));
-    hudHint.textContent = hint;
-  }
-
-  // はじめの板
-  async function intro() {
-    await openModal({ title: INFO.title, lines: [INFO.lead, ...howTo(rig.vr)], buttonRows: [[{ id: 'start', label: BUTTON.start }]] });
-    dispatch('start');
+  // はじめに、先輩が横について教える練習。終わると、そのまま本番が始まる（自動の確認では ?lesson=0 で飛ばせる）
+  const noLesson = debug && new URLSearchParams(location.search).get('lesson') === '0';
+  function begin() {
+    if (noLesson) { dispatch('start'); return; }
+    dispatch('lesson'); practice.start().catch((err) => { console.warn('練習を始められない:', err); dispatch('lesson:begin'); });
   }
 
   async function enter() {
@@ -311,8 +301,8 @@ async function boot() {
     if (rig.vr) await rig.whenPosed(4000);
     if (flow.state !== 'intro' || modal) return;
     rig.place(SPAWN.x, SPAWN.z, SPAWN.yawDeg);
-    // VR：はじめの説明の板は出さず、すぐ始める（2026-12-09 実機：板を押さないと始まらず、進まなかった）
-    if (rig.vr) dispatch('start'); else intro();
+    // はじめの説明の板は出さず、すぐ始める（2026-12-09 実機：板を押さないと始まらず、進まなかった。パソコンの操作の表も 2026-12-25 になくした）
+    begin();
   }
 
   btnPc.addEventListener('click', () => { rig.startDesktop(); enter(); rig.lockPointer(); });
@@ -363,7 +353,7 @@ async function boot() {
 
   if (debug) {
     window.__vr = {
-      flow, truck, sides, floor, rig, view, sound, click,
+      flow, truck, sides, floor, rig, view, sound, click, practice,
       get level() { return level; }, set level(n) { level = n; },
       get busy() { return busy; }, get modal() { return modal ? view.panels.modal.spec : null; },
       get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
@@ -413,9 +403,11 @@ async function boot() {
     if (rig.vr) {
       let cue = null;
       let weak = false;      // 弱い案内（場面の一言があれば、そちらを出す）
-      const active = !paused && !busy && gestureActive(flow.state);
+      const teach = practice.active;            // 練習の間
+      const active = !paused && !busy && gestureActive(flow.state) && (!teach || practice.lesson.phase === 'try');
       const atFloor = flow.state === 'floor';   // 床を洗う場面：車はいない。上げて止めると「洗い終わり」
-      if (flow.state === 'moving') {
+      if (teach && practice.showing) { gesture.reset(); }              // 先輩が車を動かして見せている間は、手を見ない
+      else if (flow.state === 'moving') {
         // 前へ出している間：振っている間だけ進む。やめたら止まる。止めた手は、いちど下げるまで「洗浄完了」に数えない
         if (!paused && !busy) {
           if (raised) gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg });
@@ -423,7 +415,7 @@ async function boot() {
           else cue = CUE.waving;
         }
       } else if (!raised) { armed = true; gesture.reset(); }
-      else if (!active) { armed = false; gesture.reset(); }
+      else if (!active) { armed = teach; gesture.reset(); }              // 練習では、まねて挙げていた手も、そのまま合図に数える
       else if (!atFloor && !seenNow()) { gesture.reset(); cue = CUE.unseen; }   // 見えない所では、合図にならない（間違いにも数えない）
       else {
         // 上げたままだった手（文の板のあと・車を止めたあと）は、いちど下げるまで「止める」に数えない。手招きは、いつでも受ける
@@ -436,19 +428,20 @@ async function boot() {
         if (id) click('board', id);
       }
       // 左手を上げている間の合図の案内は、場面の一言より先に出す
-      const line = cue && !weak ? cue : notice ? notice.text : cue;
+      // 練習の間は、何も表示しない。先輩の声と身ぶりだけで伝える（2026-12-25 の指示）
+      const line = teach ? null : cue && !weak ? cue : notice ? notice.text : cue;
       view.setCue(modal ? null : fault ? CUE.error(fault) : line);
-      rig.setBoardOn(!raised);
+      rig.setBoardOn(!raised && !teach); view.setGunSign(!teach);
       view.setHandOff(raised);
     } else {
-      view.setCue(null);
+      view.setCue(fault ? CUE.error(fault) : null);
       view.setHandOff(false);
     }
     spraying = false;
     if (!paused) {
       measure(rawDt);
       const s = flow.state;
-      if (s !== 'intro' && s !== 'result') elapsed += dt;
+      if (s !== 'intro' && s !== 'result' && !practice.active) elapsed += dt;     // 練習の間は、時間に数えない
       if (notice) { notice.left -= dt; if (notice.left <= 0) notice = null; }
 
       // 歩く・向きを変える
@@ -473,8 +466,8 @@ async function boot() {
         const p = head().pos; const rule = hoseRule(flow.state, truck.sideBrake);
         if (rule && inFront(p, truck.x, rule)) blocked = 'front';
         if (warner.step({ why: rule ? blocked : null, x: p.x, z: p.z }) && !modal) {
-          sound.play('mistake');
-          openModal({ ...HOSE_WARN, buttonRows: [[{ id: 'ok', label: BUTTON.ok }]] });
+          if (practice.active) practice.front();
+          else { sound.play('mistake'); openModal({ ...HOSE_WARN, buttonRows: [[{ id: 'ok', label: BUTTON.ok }]] }); }
         }
       }
 
@@ -509,6 +502,9 @@ async function boot() {
         view.hideJet();
       }
 
+      practice.holdSkip(inp.buttonA, dt);
+      practice.step(dt, { head: head(), spraying, level, seen: seenNow(), raised });
+
       if (sides.consumeChanged()) syncMud();
       // タイヤから落ちた泥は、そのタイヤの下から床に広がる（はじめの床は、きれい）
       floor.drop(sides.takeDropped(), truck.x);
@@ -519,10 +515,10 @@ async function boot() {
         setTimeout(() => dispatch('floor:clean'), 1300);
       }
 
-      const showLine = ['wash1', 'moving', 'short'].includes(flow.state);
+      const showLine = !practice.active && ['wash1', 'moving', 'short'].includes(flow.state);
       view.setStopLine(showLine ? bayStopX + BUMPER_AHEAD + STOP_LINE_ADVANCE : null);
       view.setTruck({ x: truck.x, wheelDeg: truck.wheelDeg, sideBrake: truck.sideBrake });
-      sound.engine(truck.speed, truck.x < 17 && !['intro', 'floor', 'result'].includes(flow.state));
+      sound.engine(truck.speed, truck.x < 17 && !['intro', 'lesson', 'floor', 'result'].includes(flow.state));
       view.update(dt);
     } else {
       view.hideJet();
@@ -532,7 +528,6 @@ async function boot() {
     if (rig.mode !== 'none' && !hidden) view.stepHose(rawDt);
     sound.spray(spraying, level);
     view.panels.board.set(boardSpec());
-    drawHud();
     view.stepCue(rawDt);
     view.render();
   }

@@ -182,7 +182,7 @@ export function createRig(view, canvas) {
 
     // 1コマぶんの入力。戻り：{ moveX, moveZ（歩く向き。長さ0〜1）, turnStick（右スティックの左右。−1〜1）, trigger, triggerDown, nozzleStep, nozzleSet }
     update() {
-      const out = { moveX: 0, moveZ: 0, turnStick: 0, trigger: false, triggerDown: false, nozzleStep: 0, nozzleSet: null };
+      const out = { moveX: 0, moveZ: 0, turnStick: 0, trigger: false, triggerDown: false, nozzleStep: 0, nozzleSet: null, buttonA: false };
       let fwd = 0; let strafe = 0;
 
       if (mode === 'xr' && session) {
@@ -199,6 +199,7 @@ export function createRig(view, canvas) {
             if (Math.abs(stick[1]) > DEAD) fwd = -stick[1];
           } else if (src.handedness === 'right') {
             out.trigger = pressed(0);
+            out.buttonA = pressed(4);           // 練習を飛ばす（長押し）
             // 向きを変える：左右へ倒している間、滑らかに回る（速さは turn.js）
             out.turnStick = stick[0];
           }
