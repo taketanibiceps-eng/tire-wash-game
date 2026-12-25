@@ -50,9 +50,6 @@ function blocked(x, z, tx) {
   return false;
 }
 
-// 人が立てる所か（歩ける範囲の中で、機械に重ならない。車がいないとき）
-export const standable = (x, z) => x >= AREA.x0 && x <= AREA.x1 && z >= AREA.z0 && z <= AREA.z1 && !blocked(x, z, null);
-
 // from から to へ歩く。通れない所へは入らない（横と前後を別々に試すので、壁に沿って進める）。
 // tx：車の位置。車がいないときは null
 export function step(from, to, tx) {

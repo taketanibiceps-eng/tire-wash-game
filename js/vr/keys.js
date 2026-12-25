@@ -6,6 +6,5 @@ const SIGNAL = { KeyZ: 'signal:stop', KeyX: 'signal:forward', KeyC: 'signal:done
 // その場面で、押したキーがどの合図にあたるか。あたらなければ null
 export function keyTarget(code, state) {
   if (SIGNAL[code]) return SIGNAL_STATES.includes(state) ? SIGNAL[code] : null;
-  if (code === 'KeyF') return state === 'floor' ? 'finish' : null;
-  return ['Enter', 'NumpadEnter'].includes(code) && state === 'result' ? 'retry' : null;
+  return code === 'KeyF' && state === 'floor' ? 'finish' : null;
 }

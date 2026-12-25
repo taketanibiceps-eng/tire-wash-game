@@ -87,6 +87,12 @@ export function createSound(AudioCtor) {
     } else if (name === 'ack') {              // 了解：短いホーン
       tone({ frequency: 392, seconds: 0.2, type: 'square', gain: 0.08 });
       tone({ frequency: 494, seconds: 0.2, type: 'square', gain: 0.06 });
+    } else if (name === 'brake') {            // サイドブレーキ：空気の抜ける音
+      const n = Math.floor(ctx.sampleRate * 0.7); const b = ctx.createBuffer(1, n, ctx.sampleRate); const d = b.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.min(1, i / 400) * Math.exp(-4.5 * i / n);
+      const src = ctx.createBufferSource(); const hp = ctx.createBiquadFilter(); const g = ctx.createGain();
+      src.buffer = b; hp.type = 'highpass'; hp.frequency.value = 1800; g.gain.value = 0.28;
+      src.connect(hp); hp.connect(g); g.connect(master); src.start();
     } else if (name === 'mistake') {
       tone({ frequency: 170, seconds: 0.38, type: 'sawtooth', gain: 0.16, slideTo: 120 });
     } else if (name === 'result') {

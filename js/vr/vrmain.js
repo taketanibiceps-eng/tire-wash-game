@@ -14,7 +14,7 @@ import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { createWalkGate, inDanger, seenByDriver, seenForStop, step, SPAWN } from './stand.js';
 import { hoseGuard, hoseRule, inFront, createWarner } from './hoserule.js';
-import { ENTRY_HOW, errorText, lastText } from './vrtext.js';
+import { ENTRY_HOW, errorText, resultText } from './vrtext.js';
 import { keyTarget } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
@@ -30,6 +30,7 @@ const startMsg = document.getElementById('startMsg');
 const btnVr = document.getElementById('enterVr');
 const btnPc = document.getElementById('enterPc');
 const howMsg = document.getElementById('howMsg');
+const btnAgain = document.getElementById('again');
 
 const WALK_SPEED = 1.6;         // 歩く速さ（m/秒）
 const TIME_FULL = 300;          // 時間の点：ここまで満点（仮。人が遊んだ実測で直す）
@@ -37,6 +38,9 @@ const TIME_ZERO = 720;          // 時間の点：ここで0点（仮）
 const ROAD_MUD = 0.03;          // これを超えて残すと、道路に泥が落ちる
 const LIVE_STATES = ['incoming', 'stopping', 'moving', 'exit']; // 車が動く場面
 const JUMP = ['player:reset', 'truck:resetIncoming', 'truck:resetBeforeAdvance'];   // 景色が急に変わる動き。目の前を一瞬暗くして、その間に行う
+const MUD_LOOK_MS = 2500;       // 止めなかったとき、道路の泥を見せておく時間
+const RESULT_WAIT_MS = 2500;    // 終わってから、VRを閉じるまで（結果の音を聞く間）
+const HIDDEN_SEC = 0.8;         // 見えない所で手を挙げて、これだけたったら「気を付ける所」に書く
 const DARK_SEC = 0.25;          // 暗くする・明るくするのにかける時間（秒）
 
 async function boot() {
@@ -59,7 +63,9 @@ async function boot() {
   let bayStopX = 0;            // ①で止まった位置
   const walk = createWalkGate();
   let busy = false;            // 合図のあとの動きの間は、次の合図を受けない
-  let scolded = false;         // 止めなかったあと、先輩の話を聞いている間（時間に数えない）
+  let looking = false;         // 止めなかったあと、道路の泥を見せている間（時間に数えない）
+  let notes = {};              // 気を付ける所と、その回数（終わったあと、入口のページに出す）
+  let hiddenSec = 0;           // VR：見えない所で手を挙げている時間
   let floorDone = false;
   let exitWaiter = null;
   let fromLesson = false;      // 練習から、そのまま本番に入った
@@ -67,7 +73,7 @@ async function boot() {
   let raised = false;          // VR：左手を上げている
   let armed = true;            // VR：左手の合図を数えるか（合図のあと上げたままの手は、いちど下げるまで数えない）
   const gesture = createGesture();
-  const warner = createWarner(); // ダンプの前を横切ろうとしたとき、先輩が声をかける
+  const warner = createWarner(); // ダンプの前を横切ろうとしたことに、1回ずつ気づく
   let spraying = false;
   let queue = Promise.resolve();
   let fault = null;            // 途中で起きたエラーの文（はじめの1つ）
@@ -95,9 +101,11 @@ async function boot() {
     advanceDeg: () => truck.advanceDeg,
     practice: () => practice.active,
   });
-  // 先輩：本番の前の練習で横について教え、本編の間も声をかける
+  // 先輩：本番の前の練習だけ、横について教える
   const practice = createPractice({ view, truck, sides, floor, flow, sound, dispatch: (e) => dispatch(e) });
   practice.load();
+
+  const note = (id) => { notes[id] = (notes[id] || 0) + 1; };
 
   function syncMud() { for (const id of sides.ids()) view.setMud(id, sides.amount(id)); }
   // 目の前を暗くする（1）・明るくする（0）。終わるまで待つ
@@ -118,8 +126,9 @@ async function boot() {
       if (name === 'resetIncoming') {
         sides.reset(); syncMud(); floor.reset(); floorDone = false;
         // はじめる／もう一度やる：時計を0に戻す（止めそこねてのやり直しでは戻さない）
-        if (flow.mistakes === 0) { elapsed = 0; tireLeft = 0; }
-        view.setRoadMud(false); practice.again();
+        if (flow.mistakes === 0) { elapsed = 0; tireLeft = 0; notes = {}; }
+        view.setRoadMud(false);
+        if (!practice.active) practice.leave();      // 本編に、先輩はいない
       }
       // 出場：タイヤに残した泥は、道路に落ちる
       if (name === 'exit' && flow.state === 'exit') {
@@ -131,17 +140,14 @@ async function boot() {
     if (effect.startsWith('mistake:')) {
       const code = effect.slice(8);
       if (practice.active) { if (code === 'nearMoving' || code === 'approachEarly') practice.danger(); return; }
-      sound.play('mistake');
-      practice.mistake(code);
-      if (code === 'noStop') { scolded = true; await practice.whenQuiet(); scolded = false; }      // 道路の泥を見せたまま言い、言い終わってから、やり直す
+      sound.play('mistake'); note(code);
+      if (code === 'noStop') { looking = true; await new Promise((resolve) => { setTimeout(resolve, MUD_LOOK_MS); }); looking = false; }
       return;
     }
     switch (effect) {
       case 'driver:ack':
         view.pose('driver', 'ack');
         sound.play('ack');
-        // 「洗浄完了」が通った：泥を残したまま出すときは、先輩が言う（止めない。残した分は、結果の点が下がる）
-        if (flow.state === 'ack' && sides.leftover() > ROAD_MUD) practice.tell('mudLeft');
         setTimeout(() => view.pose('driver', 'idle'), 1300);
         break;
       case 'guard:ok':
@@ -159,24 +165,27 @@ async function boot() {
       }
       case 'road:mud':
         view.setRoadMud(true);
-        // ①で止めなかったとき：道路へ出ていく所まで見せてから、先輩が言う
+        // ①で止めなかったとき：道路へ出ていく所まで見せる
         if (flow.state === 'incoming') {
           truck.command('exit');
           await new Promise((resolve) => { exitWaiter = resolve; });
         }
-        break;
-      case 'floor:start':
-        practice.tell(floor.remaining() === 0 ? 'floorNone' : 'floorWash');      // 床が汚れていなければ、そのまま結果へ
         break;
       case 'result': {
         const floorLeft = floor.leftover();
         const r = score({ seconds: elapsed, mistakes: flow.mistakes, tireLeft, floorLeft, timeFull: TIME_FULL, timeZero: TIME_ZERO });
         lastResult = { ...r, seconds: elapsed, mistakes: flow.mistakes, tireLeft, floorLeft };
         sound.play('result', r.rank);
-        practice.judge(lastResult, head());
+        setTimeout(closeVr, RESULT_WAIT_MS);
         break;
       }
     }
+  }
+
+  // 終わったあと：目の前を暗くしてVRを閉じ、入口のページに結果を出す
+  async function closeVr() {
+    if (flow.state !== 'result' || rig.mode === 'none') return;      // もうゴーグルを外している
+    await shade(1); await rig.leave();
   }
 
   function dispatch(event) {
@@ -185,18 +194,12 @@ async function boot() {
     if (event === 'lesson:begin') fromLesson = true; else if (event === 'retry' || event === 'start') fromLesson = false;
     const result = flow.dispatch(event);
     if (flow.state === 'moving' && before !== 'moving') advanceFromX = beforeX;
-    // 道路の泥は、先輩の声より先に見せる
+    // 道路の泥は、間違いの音より先に見せる
     const effects = [...result.effects].sort((a, b) => (b === 'road:mud') - (a === 'road:mud'));
     if (effects.length === 0 && flow.state === before) return queue;
-    if (flow.state !== before) {
-      if (event === 'retry') practice.tell('again');
-      if (flow.state === 'wash1' && before === 'stopping') practice.tell('brake');
-      if (flow.state === 'wash2') practice.tell('under');
-      if (flow.state === 'short') practice.tell('waveShort');
-    }
     queue = queue.then(async () => {
       busy = true;
-      const natural = before === 'intro' || (before === 'lesson' && (event !== 'lesson:begin' || mayStay(head().pos)));   // 車がまだいない・立ち位置も変えない
+      const natural = before === 'intro' || (before === 'lesson' && event !== 'lesson:begin');   // 車がまだいない・立ち位置も変えない。練習の終わりは、先輩がいなくなるので暗くする
       for (const effect of effects) {
         if (JUMP.includes(effect) && !natural && dark.to === 0) await shade(1);
         await runEffect(effect);
@@ -237,13 +240,14 @@ async function boot() {
   // はじめに、先輩が横について教える練習。終わると、そのまま本番が始まる（自動の確認では ?lesson=0 で飛ばせる）
   const noLesson = debug && new URLSearchParams(location.search).get('lesson') === '0';
   function begin() {
-    if (noLesson) { practice.join(); dispatch('start'); practice.tell('come'); return; }
+    if (noLesson) { dispatch('start'); return; }
     dispatch('lesson'); practice.start().catch((err) => { console.warn('練習を始められない:', err); dispatch('lesson:begin'); });
   }
 
   async function enter() {
     startBox.hidden = true;
     sound.unlock();
+    if (flow.state === 'result') { if (rig.vr) await rig.whenPosed(4000); dispatch('retry'); return; }   // 終わったあと：本番だけ、もう一度
     if (flow.state !== 'intro') return; // 途中でVRを抜けて戻ったときは、そのまま続ける
     // VRは、頭の位置が届いてから立ち位置を決める（届く前に決めると、向きと位置がずれる）
     if (rig.vr) await rig.whenPosed(4000);
@@ -253,18 +257,26 @@ async function boot() {
     begin();
   }
 
-  btnPc.addEventListener('click', () => { rig.startDesktop(); enter(); rig.lockPointer(); });
+  let inVr = false;            // 直前に使っていたほう
+  btnPc.addEventListener('click', () => { inVr = false; rig.startDesktop(); enter(); rig.lockPointer(); });
   btnVr.addEventListener('click', async () => {
     try {
-      await rig.startXR();
+      await rig.startXR(); inVr = true;
       enter();
     } catch (err) {
       startMsg.textContent = 'VRを始められませんでした。ゴーグルのブラウザで開いているか、確かめてください。';
       console.warn('VRを始められない:', err && err.message ? err.message : err);
     }
   });
-  rig.onExit(() => { startBox.hidden = false; startMsg.textContent = 'VRを終えました。続けるときは、もう一度押します。';
-    if (lastResult) { howMsg.textContent = lastText(lastResult, fpsLine(meter, probe.done)); howMsg.hidden = false; }      // 数字は、VRの外でだけ見せる
+  btnAgain.addEventListener('click', () => location.reload());
+  // VRを終えた：終わったあとなら結果を、途中なら続け方を出す
+  rig.onExit(() => {
+    const over = flow.state === 'result' && lastResult;
+    const text = over ? resultText(lastResult, notes, fpsLine(meter, probe.done)) : { title: 'VRを終えました。続けるときは、もう一度押します。', body: ENTRY_HOW.join('\n') };
+    startBox.hidden = false; startBox.classList.toggle('done', !!over);
+    startMsg.textContent = text.title; howMsg.textContent = text.body; howMsg.hidden = false;
+    btnVr.textContent = over ? 'もう一度（本番だけ）' : 'VRで続ける'; btnPc.textContent = over ? 'もう一度（本番だけ）' : 'パソコンで続ける';
+    btnVr.hidden = !inVr; btnPc.hidden = inVr; btnAgain.hidden = !over;      // 同じボタンを2つ並べない
   });
 
   // 入口：この機器でVRが使えるか
@@ -305,7 +317,7 @@ async function boot() {
       flow, truck, sides, floor, rig, view, sound, act, practice,
       get level() { return level; }, set level(n) { level = n; },
       get busy() { return busy; }, get dark() { return dark.now; },
-      get elapsed() { return elapsed; }, get result() { return lastResult; }, get probe() { return probe; },
+      get elapsed() { return elapsed; }, get result() { return lastResult; }, get notes() { return notes; }, get probe() { return probe; },
       get spraying() { return spraying; }, get bayStopX() { return bayStopX; }, pressKey,
       get hand() { return view.hand; }, get raised() { return raised; }, get armed() { return armed; },
       head: () => { const h = head(); return { x: h.pos.x, y: h.pos.y, z: h.pos.z, dx: h.dir.x, dy: h.dir.y, dz: h.dir.z }; },
@@ -340,7 +352,7 @@ async function boot() {
     if (rig.vr) {
       const teach = practice.active;            // 練習の間
       const active = !paused && !busy && gestureActive(flow.state) && (!teach || practice.lesson.phase === 'try');
-      const noTruck = ['floor', 'result'].includes(flow.state);   // 車はもういない。上げて止めると「洗い終わり」「もう一回」
+      const noTruck = flow.state === 'floor';   // 車はもういない。上げて止めると「洗い終わり」
       if (teach && practice.showing) { gesture.reset(); }              // 先輩が車を動かして見せている間は、手を見ない
       else if (flow.state === 'moving') {
         // 前へ出している間：振っている間だけ進む。やめたら止まる。止めた手は、いちど下げるまで「洗浄完了」に数えない
@@ -356,15 +368,17 @@ async function boot() {
         const g = gesture.step({ dt, pos: lh.pos, pitchDeg: lh.pitchDeg });
         const id = g === 'hold' && !armed ? null : gestureSignal(g, flow.state);
         if (id) act(id);
-        if (id === 'finish') armed = false;      // 「洗い終わり」の手を、そのまま「もう一回」に数えない
       }
+      // 見えない所で挙げた手は、伝わらない（車も運転手も動かない）。終わったあとに知らせる
+      const was = hiddenSec; hiddenSec = unseen && !teach ? hiddenSec + dt : 0;
+      if (was < HIDDEN_SEC && hiddenSec >= HIDDEN_SEC) note('hidden');
       view.setHandOff(raised);
     } else view.setHandOff(false);
     spraying = false;
     if (!paused) {
       measure(rawDt);
       const s = flow.state;
-      if (s !== 'intro' && s !== 'result' && !practice.active && !scolded) elapsed += dt;     // 練習の間は、時間に数えない
+      if (s !== 'intro' && s !== 'result' && !practice.active && !looking) elapsed += dt;     // 練習の間は、時間に数えない
 
       // 歩く・向きを変える
       let blocked = null;
@@ -383,16 +397,17 @@ async function boot() {
         rig.shift(next.x - p.x, next.z - p.z);
       }
 
-      // 横切ろうとしたら、先輩が声をかける（間違いには数えない）。VRで、部屋の中を実際に歩いて入ったときも出す
+      // 横切ろうとしたら、練習では先輩が声をかけ、本編では音で知らせる（間違いには数えない）。VRで、部屋の中を実際に歩いて入ったときも出す
       {
         const p = head().pos; const rule = hoseRule(flow.state, truck.sideBrake);
         if (rule && inFront(p, truck.x, rule)) blocked = 'front';
-        if (warner.step({ why: rule ? blocked : null, x: p.x, z: p.z })) practice.front();
+        if (warner.step({ why: rule ? blocked : null, x: p.x, z: p.z })) { if (practice.active) practice.front(); else { sound.play('mistake'); note('front'); } }
       }
 
       for (const ev of truck.update(dt)) {
         if (ev === 'stopped') {
           if (flow.state === 'stopping') bayStopX = truck.x;
+          sound.play('brake');
           dispatch('truck:stopped');
         } else if (ev === 'overrun') {
           dispatch('truck:overrun');
@@ -422,7 +437,7 @@ async function boot() {
       }
 
       practice.holdSkip(inp.buttonA, dt);
-      practice.step(dt, { head: head(), spraying, level, seen: seenNow(), raised, armed, unseen, busy });
+      practice.step(dt, { head: head(), spraying, level, seen: seenNow(), raised });
 
       if (sides.consumeChanged()) syncMud();
       // タイヤから落ちた泥は、そのタイヤの下から床に広がる（はじめの床は、きれい）

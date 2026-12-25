@@ -95,6 +95,15 @@ export function createRig(view, canvas) {
       view.setDesktop(true);
     },
 
+    // 終わり：VRを閉じて（パソコンでは操作をやめて）、入口のページへ戻る
+    async leave() {
+      if (session) { await session.end(); return; }
+      if (mode !== 'desktop') return;
+      mode = 'none'; attach(); view.setDesktop(false);
+      if (document.pointerLockElement) document.exitPointerLock();
+      onExit();
+    },
+
     lockPointer() {
       if (mode !== 'desktop' || document.pointerLockElement === canvas) return;
       try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* 画面なしのブラウザでは使えない */ }
