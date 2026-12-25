@@ -34,7 +34,8 @@ export function createVrFlow(ctx) {
       'signal:forward': () => mistake('wrongSignal_incoming'),
       'signal:done': () => mistake('wrongSignal_incoming'),
       'truck:overrun': () => mistake('noStop', 'road:mud', 'truck:resetIncoming'),
-      danger: () => mistake('approachEarly', 'player:reset'),
+      // 注意されている間に車が通り過ぎて「止めなかった」にもならないよう、車も入り口へ戻す（練習の間は、先輩の進め方に任せる）
+      danger: () => (ctx.practice?.() ? mistake('approachEarly', 'player:reset') : mistake('approachEarly', 'truck:resetIncoming', 'player:reset')),
     },
     stopping: {
       'truck:stopped': () => to('wash1'),

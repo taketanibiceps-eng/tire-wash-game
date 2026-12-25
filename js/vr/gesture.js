@@ -1,7 +1,6 @@
 // VR：左手の動きで出す合図の決まり。画面を持たない。
 //   上げたまま止める → 動いている車には「止まれ」、止まっている車には「洗浄完了」
 //   上げて手招き     → 「少し前へ」
-// 板のボタンは使わない（左手を上げただけで、合図になる）。
 // 【実機では未確認】止める時間・振り幅の数字は、ゴーグルで試して直す。
 
 import { handRaised } from './signalhand.js';
@@ -109,11 +108,11 @@ const STOPPED = ['wash1', 'short', 'wash2'];    // 車が止まっている場�
 
 // 左手の動きが、その場面でどの合図になるか。合図にならなければ null
 export function gestureSignal(gesture, state) {
-  // 床を洗う場面（車はもういない）では、上げて止めると「洗い終わり」
-  if (gesture === 'hold') return MOVING.includes(state) ? 'signal:stop' : STOPPED.includes(state) ? 'signal:done' : state === 'floor' ? 'finish' : null;
+  // 床を洗う場面（車はもういない）では、上げて止めると「洗い終わり」。講評のあとは「もう一回」
+  if (gesture === 'hold') return MOVING.includes(state) ? 'signal:stop' : STOPPED.includes(state) ? 'signal:done' : { floor: 'finish', result: 'retry' }[state] || null;
   if (gesture === 'wave') return state === 'incoming' || STOPPED.includes(state) ? 'signal:forward' : null;
   return null;
 }
 
 // その場面で、左手の合図を受けるか
-export function gestureActive(state) { return MOVING.includes(state) || state === 'moving' || STOPPED.includes(state) || state === 'floor'; }
+export function gestureActive(state) { return MOVING.includes(state) || state === 'moving' || STOPPED.includes(state) || state === 'floor' || state === 'result'; }

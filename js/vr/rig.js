@@ -3,7 +3,6 @@
 
 import * as THREE from '../../vendor/three.module.min.js';
 import { levelFromTilt } from './lever.js';
-import { boardShown } from './keys.js';
 import { createPoseGate } from './follow.js';
 
 const DEAD = 0.15;        // スティックの遊び
@@ -12,18 +11,15 @@ const SPIN = 1.6;         // Q・E キーで回る速さ（ラジアン/秒）
 const DEG = Math.PI / 180;
 
 export function createRig(view, canvas) {
-  const { renderer, camera, rig, body, gunAnchor, boardAnchor } = view;
+  const { renderer, camera, rig, gunAnchor } = view;
   let mode = 'none';                 // none / xr / desktop
   let session = null;
   let yaw = 0; let pitch = 0;        // パソコン：体の向きと、見上げ・見下ろし
-  let boardYaw = 0;                  // パソコン：板の向き。下を向いている間は止める（左右のボタンを狙えるように）
   const keys = new Set();
   let mouseDown = false;
   let nozzleSet = null; let wheelStep = 0;
   let tiltLevel = null;              // VR：左手の傾きで決めた、ガンの段
-  let boardOn = true;                // VR：左手の板を出すか（合図で手を上げている間は消す）
   const poseGate = createPoseGate(); // VR：頭の位置が届いているか
-  let prevTrigger = false;
   let lastT = performance.now();
   let onExit = () => {};
   const v = new THREE.Vector3(); const q = new THREE.Quaternion(); const e = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -41,24 +37,17 @@ export function createRig(view, canvas) {
   });
   const hand = (side) => hands.find((h) => h.side === side) || null;
 
-  // ガンと板を、手（VR）か体（パソコン）に付ける
+  // ガンを、手（VR）か目の前（パソコン）に付ける
   function attach() {
     if (mode === 'xr') {
-      const r = hand('right'); const l = hand('left');
+      const r = hand('right');
       if (r) { r.ray.add(gunAnchor); gunAnchor.position.set(0, 0, 0); gunAnchor.rotation.set(0, 0, 0); }
-      // 板は左手の上。腕時計を見るように手を上げると、こちらを向く
-      if (l) { l.grip.add(boardAnchor); boardAnchor.position.set(0.06, 0.2, -0.04); boardAnchor.rotation.set(-0.7, 0, 0); }
       gunAnchor.visible = !!r;
-      boardAnchor.visible = boardShown(mode, !!l) && boardOn;
     } else {
       camera.add(gunAnchor);
       gunAnchor.position.set(0.22, -0.2, -0.3); gunAnchor.rotation.set(0.05, 0.1, 0);
-      body.add(boardAnchor);
-      boardAnchor.position.set(0, view.EYE - 0.52, -0.5); boardAnchor.rotation.set(-0.85, 0, 0);
       gunAnchor.visible = mode === 'desktop';
-      boardAnchor.visible = boardShown(mode, false);      // パソコンでは、板は出さない
     }
-    view.setGunSign(mode === 'xr');                       // ガンの上の表示（切り替え方）は、VRだけ
   }
 
   // 頭の位置（足もとの面）と、頭の向き（水平）
@@ -145,9 +134,6 @@ export function createRig(view, canvas) {
       return { dy: g.y - c.y, horiz: Math.hypot(g.x - c.x, g.z - c.z), pos: { x: g.x, y: g.y, z: g.z }, pitchDeg: api.leftTiltDeg() ?? 0 };
     },
 
-    // 左手の板を出すか（合図で手を上げている間は消す。上げた板が、車をかくさないように）
-    setBoardOn(on) { if (!!on !== boardOn) { boardOn = !!on; attach(); } },
-
     // 左手の傾き（度）。0＝まっすぐ（手の向きが水平）、マイナス＝前へ倒す、プラス＝後ろへ倒す。左手が見つからなければ null
     leftTiltDeg() {
       const l = mode === 'xr' ? hand('left') : null;
@@ -167,7 +153,7 @@ export function createRig(view, canvas) {
     place(x, z, yawDeg) {
       const want = yawDeg * DEG;
       if (mode === 'xr') putHead(x, z, want - localYaw());
-      else { yaw = boardYaw = want; pitch = 0; camera.rotation.set(0, 0, 0); body.rotation.y = 0; putHead(x, z, yaw); }
+      else { yaw = want; pitch = 0; camera.rotation.set(0, 0, 0); putHead(x, z, yaw); }
     },
 
     // 頭を (dx, dz) だけ動かす
@@ -180,9 +166,9 @@ export function createRig(view, canvas) {
       putHead(p.x, p.z, rig.rotation.y + deg * DEG);
     },
 
-    // 1コマぶんの入力。戻り：{ moveX, moveZ（歩く向き。長さ0〜1）, turnStick（右スティックの左右。−1〜1）, trigger, triggerDown, nozzleStep, nozzleSet }
+    // 1コマぶんの入力。戻り：{ moveX, moveZ（歩く向き。長さ0〜1）, turnStick（右スティックの左右。−1〜1）, trigger, nozzleStep, nozzleSet }
     update() {
-      const out = { moveX: 0, moveZ: 0, turnStick: 0, trigger: false, triggerDown: false, nozzleStep: 0, nozzleSet: null, buttonA: false };
+      const out = { moveX: 0, moveZ: 0, turnStick: 0, trigger: false, nozzleStep: 0, nozzleSet: null, buttonA: false };
       let fwd = 0; let strafe = 0;
 
       if (mode === 'xr' && session) {
@@ -220,8 +206,6 @@ export function createRig(view, canvas) {
         if (spin && !auto.lookAt) yaw += spin * SPIN * dtKey;
         rig.rotation.y = yaw;
         camera.rotation.set(pitch, 0, 0);
-        if (pitch > -0.3) boardYaw = yaw;
-        body.rotation.y = boardYaw - yaw;
         fwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
         strafe = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
         out.trigger = mouseDown || auto.trigger;
@@ -243,8 +227,6 @@ export function createRig(view, canvas) {
       }
       if (mode === 'desktop' && auto.move) { out.moveX = auto.move.x; out.moveZ = auto.move.z; }
 
-      out.triggerDown = out.trigger && !prevTrigger;
-      prevTrigger = out.trigger;
       return out;
     },
   };

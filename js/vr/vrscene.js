@@ -1,18 +1,13 @@
 // VR版の3Dの場面。配置・描画・当たりの調べだけを受け持ち、進行の判断はしない。
 // 空・光・影の作りはスマホ版（scene.js）と同じ。ちがいは、カメラが自分の目（rig の中）であること、
-// ガンと水が手の位置から出ること、ボタンや文を空間の板に描くこと。
+// ガンと水が手の位置から出ること。VRの中には、文字も板も出さない（案内は先輩の声だけ。2026-12-25）。
 
 import * as THREE from '../../vendor/three.module.min.js';
 import { BAY, paintFloor } from '../bayfloor.js';
-import { makeLabel } from '../assets.js';
 import { jetAt, ringOffsets, JET } from './jet.js';
-import { layout, hit, wrap } from './panel.js';
-import { TRUCK_BOX, clearRatio } from './stand.js';
+import { TRUCK_BOX } from './stand.js';
 import { leverDeg } from './lever.js';
 import { raiseStep, RAISE_HOLD } from './signalhand.js';
-import { NOZZLE } from '../nozzle.js';
-import { GUN_LABEL } from './vrtext.js';
-import { createFollower } from './follow.js';
 import { headStep, sway } from './idle.js';
 import { AXLE_X } from '../truck.js';
 import { createRope } from './rope.js';
@@ -54,115 +49,6 @@ const FLOOR_Y = 0.09;            // 敷鉄板の上面（泥の層の高さ）
 const EYE = 1.6;                 // パソコンで試すときの目の高さ
 const GUN_LENGTH = 0.62;
 const ARM = { idle: 8, ok: 100 };
-const FONT = '"Yu Gothic UI","Hiragino Sans","Noto Sans JP","Noto Sans CJK JP",sans-serif';
-
-// 板（文とボタン）。絵に描いて、板に貼る
-function makePanel(name, { w, h, widthM, fontPx = 30 }) {
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(widthM, (widthM * h) / w),
-    new THREE.MeshBasicMaterial({ map: texture, fog: false, toneMapped: false }));
-  mesh.userData.panel = name;
-  let L = layout({ w, h });
-  let key = ''; let spec = {}; let hoverId = null;
-
-  function round(x, y, bw, bh, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y); ctx.lineTo(x + bw - r, y); ctx.quadraticCurveTo(x + bw, y, x + bw, y + r);
-    ctx.lineTo(x + bw, y + bh - r); ctx.quadraticCurveTo(x + bw, y + bh, x + bw - r, y + bh);
-    ctx.lineTo(x + r, y + bh); ctx.quadraticCurveTo(x, y + bh, x, y + bh - r);
-    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-  }
-
-  function draw() {
-    ctx.fillStyle = '#14254a'; ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, w - 6, h - 6);
-    ctx.textBaseline = 'middle';
-    if (L.title) {
-      ctx.fillStyle = '#f6c21c'; ctx.textAlign = 'left';
-      ctx.font = `bold ${Math.round(Math.min(fontPx * 1.25, 46))}px ${FONT}`;
-      ctx.fillText(spec.title, L.title.x, L.title.y + L.title.h / 2, L.title.w);
-    }
-    // 文：折り返して上から並べる。入り切らないときは字を小さくする
-    let size = fontPx; let rows = [];
-    for (let tries = 0; tries < 10; tries++) {
-      rows = [];
-      for (const line of spec.lines || []) {
-        const item = typeof line === 'string' ? { text: line } : line;
-        const s = item.big ? size * 2.6 : size;
-        for (const piece of wrap(item.text, Math.floor(L.text.w / s))) rows.push({ text: piece, color: item.color || '#ffffff', size: s, bold: !!item.bold || !!item.big });
-        rows.push({ gap: size * 0.3 });
-      }
-      const total = rows.reduce((sum, r) => sum + (r.gap || r.size * 1.35), 0);
-      if (total <= L.text.h) break;
-      size *= 0.9;
-    }
-    let y = L.text.y;
-    ctx.textAlign = 'left';
-    for (const r of rows) {
-      if (r.gap) { y += r.gap; continue; }
-      ctx.fillStyle = r.color;
-      ctx.font = `${r.bold ? 'bold ' : ''}${Math.round(r.size)}px ${FONT}`;
-      ctx.fillText(r.text, L.text.x, y + r.size * 0.675);
-      y += r.size * 1.35;
-    }
-    for (const b of L.rects) {
-      const hot = b.id === hoverId && !b.disabled;
-      const fill = b.disabled ? '#3d4a6b' : b.kind === 'signal' ? (hot ? '#ffe07a' : '#f6c21c') : b.kind === 'plain' ? (hot ? '#ffffff' : '#dfe5ec') : (hot ? '#35b56b' : '#1e8e4e');
-      ctx.fillStyle = fill; round(b.x, b.y, b.w, b.h, 12); ctx.fill();
-      if (hot) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 6; round(b.x, b.y, b.w, b.h, 12); ctx.stroke(); }
-      ctx.fillStyle = b.disabled ? '#8b95ad' : b.kind === 'signal' || b.kind === 'plain' ? '#14254a' : '#ffffff';
-      ctx.font = `bold ${Math.round(Math.min(fontPx * 1.1, 44))}px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 2, b.w - 12);
-    }
-    texture.needsUpdate = true;
-  }
-
-  return {
-    name, mesh,
-    get rects() { return L.rects; },
-    get spec() { return spec; },
-    set(next) {
-      const k = JSON.stringify(next);
-      if (k === key) return;
-      key = k; spec = next;
-      L = layout({ w, h, ...next });
-      draw();
-    },
-    hover(id) { if (id !== hoverId) { hoverId = id; draw(); } },
-    hitAt(uv) { return hit(L.rects, uv.x * w, (1 - uv.y) * h); },
-    // ボタンの真ん中の、空間での位置（確認用）
-    buttonWorld(id) {
-      const r = L.rects.find((b) => b.id === id);
-      if (!r) return null;
-      const hM = (widthM * h) / w;
-      const v = new THREE.Vector3(((r.x + r.w / 2) / w - 0.5) * widthM, (0.5 - (r.y + r.h / 2) / h) * hM, 0);
-      mesh.updateWorldMatrix(true, false);
-      return v.applyMatrix4(mesh.matrixWorld);
-    },
-  };
-}
-
-// 絵を描いて貼る、小さな板（文字だけ。押せない）。draw(ctx, w, h) で中身を描く
-function makeSign({ w, h, widthM, opacity = 1 }) {
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(widthM, (widthM * h) / w),
-    new THREE.MeshBasicMaterial({ map: texture, fog: false, toneMapped: false, transparent: opacity < 1, opacity }));
-  return { mesh, redraw(draw) { ctx.clearRect(0, 0, w, h); draw(ctx, w, h); texture.needsUpdate = true; } };
-}
 
 export function createVrScene(canvas, assets) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -218,17 +104,16 @@ export function createVrScene(canvas, assets) {
     pmrem.dispose();
   }
 
-  // 自分：rig が足もと（歩くと動く）、camera が目。body は体の向き（パソコンで板を持つ位置）
+  // 自分：rig が足もと（歩くと動く）、camera が目
   const rig = new THREE.Group();
   const camera = new THREE.PerspectiveCamera(70, 2, 0.05, 400);
   camera.position.set(0, EYE, 0);
   camera.rotation.order = 'YXZ';
-  const body = new THREE.Group();
-  rig.add(camera, body);
+  rig.add(camera);
   scene.add(rig);
 
-  const { truck, mudMeshes, guard, ground, roadMud, stopLine, floorLayer, hands } = assets;
-  scene.add(ground, truck.root, guard.root, roadMud, stopLine, floorLayer);
+  const { truck, mudMeshes, guard, ground, roadMud, floorLayer, hands } = assets;
+  scene.add(ground, truck.root, guard.root, roadMud, floorLayer);
   ground.traverse((o) => { if (o.isMesh) o.receiveShadow = true; });
   guard.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   truck.root.traverse((o) => { if (o.isMesh && !o.userData.zoneId && !o.userData.mudSkin) o.castShadow = true; });
@@ -326,74 +211,24 @@ export function createVrScene(canvas, assets) {
   const hoseBox = { x0: 0, x1: 0, half: HOSE.half };
   let hoseLaid = false;
 
-  // ガンの上の表示（VR）：直射〜拡散の今の段と、切り替え方。ガンを見ると読める向きに立てる
-  const gunSign = makeSign({ w: 640, h: 200, widthM: 0.19 });
-  gunSign.mesh.position.set(0, 0.085, -0.2);
-  gunSign.mesh.rotation.x = -0.87;
-  gunSign.mesh.visible = false;
-  gunAnchor.add(gunSign.mesh);
-  let gunSignLevel = 0;
-  function drawGunSign(level) {
-    if (level === gunSignLevel) return;
-    gunSignLevel = level;
-    gunSign.redraw((ctx, w, h) => {
-      ctx.fillStyle = '#14254a'; ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5; ctx.strokeRect(3, 3, w - 6, h - 6);
-      ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-      ctx.font = `bold 46px ${FONT}`;
-      ctx.fillStyle = level <= 2 ? '#f6c21c' : '#ffffff'; ctx.fillText(GUN_LABEL.left, 74, 64);
-      ctx.fillStyle = level >= NOZZLE.length - 1 ? '#f6c21c' : '#ffffff'; ctx.fillText(GUN_LABEL.right, w - 74, 64);
-      const x0 = 150; const cell = (w - 300) / NOZZLE.length;
-      for (let i = 1; i <= NOZZLE.length; i++) {
-        ctx.fillStyle = i === level ? '#f6c21c' : '#3d4a6b';
-        ctx.fillRect(x0 + (i - 1) * cell + 5, 34, cell - 10, 60);
-      }
-      ctx.fillStyle = '#dfe5ec'; ctx.font = `bold 34px ${FONT}`;
-      ctx.fillText(GUN_LABEL.how, w / 2, 150, w - 30);
-    });
+  // 途中でこわれたときだけ、目の前に出すエラーの文（実機では、ほかに知る方法が無い）
+  let errorSign = null;
+  function showError(text) {
+    if (errorSign) return;
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 160;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#14254a'; ctx.fillRect(0, 0, 1024, 160);
+    ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.font = 'bold 44px sans-serif';
+    ctx.fillText(text, 512, 80, 980);
+    errorSign = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.125), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), fog: false, toneMapped: false, depthTest: false }));
+    errorSign.position.set(0, -0.3, -1.15); errorSign.renderOrder = 100;
+    camera.add(errorSign);
   }
 
-  // 目の前の一言（VR）：合図の案内と、場面の一言。
-  // 置き場所は、目のまん中の少し下（約15度）。頭にははり付けない：出たときに正面へ来て、
-  // そのあとは、大きく向きを変えたときだけ付いてくる（2026-12-09 実機：視野の左はしにはり付いた表示は読めない）
-  const CUE_AT = { dist: 1.15, down: 0.31, tilt: 0.26 };
-  const cueSign = makeSign({ w: 1152, h: 208, widthM: 0.8, opacity: 0.93 });
-  cueSign.mesh.material.depthTest = false; cueSign.mesh.renderOrder = 12;
-  cueSign.mesh.rotation.order = 'YXZ';
-  cueSign.mesh.visible = false;
-  rig.add(cueSign.mesh);
-  const cueFollow = createFollower(0);
-  const cueEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  let cueFresh = true;
-  function stepCue(dt) {
-    if (!cueSign.mesh.visible) { cueFresh = true; return; }
-    const headDeg = cueEuler.setFromQuaternion(camera.quaternion, 'YXZ').y * 180 / Math.PI;
-    if (cueFresh) { cueFollow.set(headDeg); cueFresh = false; }
-    const yaw = cueFollow.step(headDeg, dt) * Math.PI / 180;
-    cueSign.mesh.position.set(camera.position.x - Math.sin(yaw) * CUE_AT.dist, camera.position.y - CUE_AT.down, camera.position.z - Math.cos(yaw) * CUE_AT.dist);
-    cueSign.mesh.rotation.set(-CUE_AT.tilt, yaw, 0);
-  }
-  let cueText = null;
-  function drawCue(text) {
-    if (text === cueText) return;
-    cueText = text;
-    cueSign.mesh.visible = !!text;
-    if (!text) return;
-    cueSign.redraw((ctx, w, h) => {
-      ctx.fillStyle = '#14254a'; ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = '#f6c21c'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, w - 6, h - 6);
-      let size = 84; let rows = [];     // 短い文は大きく、長い文は2行に入るまで小さく
-      for (let tries = 0; tries < 8; tries++) {
-        rows = wrap(text, Math.floor((w - 56) / size));
-        if (rows.length === 1 || (rows.length === 2 && rows[1].length > 4)) break;     // 2行目に数文字だけ残るときは、もう少し小さくして1行に
-        size *= 0.9;
-      }
-      ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-      ctx.font = `bold ${Math.round(size)}px ${FONT}`;
-      const lineH = size * 1.4; const top = h / 2 - (rows.length - 1) * lineH / 2;
-      rows.forEach((r, i) => ctx.fillText(r, w / 2, top + i * lineH + 2, w - 40));
-    });
-  }
+  // 立ち位置や車を戻すとき、目の前を一瞬暗くする（急に景色が飛ばないように）。0＝見える、1＝真っ暗
+  const dark = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false }));
+  dark.renderOrder = 99; dark.visible = false;
+  camera.add(dark);
 
   // 合図の左手（パソコン）：レバーを離して、目の左上へ上げる。手のひらは前（運転手のほう）、自分からは手の甲が見える。
   // sigArm の原点は手首。+Y が指先、−Y へ腕が伸びる。目（camera）に付ける
@@ -431,35 +266,14 @@ export function createVrScene(canvas, assets) {
   const water = createWater(); const water2 = createWater();
   scene.add(water.group, water2.group);
 
-  // 板：左手に持つ板（board）と、目の前に出す板（modal）
-  const board = makePanel('board', { w: 680, h: 600, widthM: 0.34, fontPx: 30 });
-  const modal = makePanel('modal', { w: 1100, h: 800, widthM: 1.25, fontPx: 50 });   // 字は大きく。入り切らない文は、自動で小さくなる
-  const boardAnchor = new THREE.Group();
-  boardAnchor.add(board.mesh);
-  scene.add(boardAnchor);
-  modal.mesh.visible = false;
-  scene.add(modal.mesh);
-  const panels = { board, modal };
-
-  // 板を指している所の点と、手から伸びる線
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff3b30, fog: false, depthTest: false }));
-  dot.renderOrder = 10; dot.visible = false;
-  const laser = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
-    new THREE.LineBasicMaterial({ color: 0xff3b30, fog: false }));
-  laser.visible = false; laser.frustumCulled = false;
-  scene.add(dot, laser);
   // 画面の真ん中の印（パソコンで試すとき）
   const cross = new THREE.Mesh(new THREE.RingGeometry(0.004, 0.006, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, depthTest: false }));
   cross.position.set(0, 0, -0.6); cross.renderOrder = 11; cross.visible = false;
   camera.add(cross);
 
-  // 練習で横につく先輩
+  // 先輩（練習では横につき、本編では端で見ている）
   const senpai = createSenpai({ model: assets.senpai, gunParts: hands ? { gun: api0.gun, hand: api0.hand, lever } : null, water: water2 });
   scene.add(senpai.root, senpai.hose);
-
-  // 吹き出し（運転手・誘導員）
-  const bubbles = [];
 
   let truckX = -28;
   let clock = 0;
@@ -494,7 +308,7 @@ export function createVrScene(canvas, assets) {
   }
 
   const api = {
-    renderer, scene, camera, rig, body, gunAnchor, boardAnchor, panels,
+    renderer, scene, camera, rig, gunAnchor,
     three: { truck, guard, ground, sun, occluder }, // 調べもの用
     drawCalls: () => renderer.info.render.calls,
 
@@ -515,15 +329,12 @@ export function createVrScene(canvas, assets) {
     setDesktop(on) { cross.visible = on; },
 
     // バーの絵を、今の段（1＝直射 … 5＝拡散）の傾きにする
-    setLever(level) { lever.rotation.x = leverDeg(level) * Math.PI / 180; drawGunSign(level); },
-    // VR：ガンの上の表示を出すか
-    setGunSign(on) { gunSign.mesh.visible = !!on; },
-    gunSign: gunSign.mesh,
-    // VR：目の前の一言。null で消す
-    setCue(text) { drawCue(text || null); },
-    stepCue,
-    get cue() { return cueText; },
-    cueSign: cueSign.mesh,
+    setLever(level) { lever.rotation.x = leverDeg(level) * Math.PI / 180; },
+    showError,
+    get errorShown() { return !!errorSign; },
+    // 目の前を暗くする（0〜1）
+    setDark(k) { dark.visible = k > 0; dark.material.opacity = k; },
+    get dark() { return dark.visible ? dark.material.opacity : 0; },
     // VR：自分の左手を上げている間は、レバーを握る手の絵を消す
     setHandOff(off) { handOff = !!off; },
     // ホースを、はじめの形（機械の隣に丸めた形）に置き直す
@@ -545,7 +356,7 @@ export function createVrScene(canvas, assets) {
     // 合図の左手を上げる（パソコン）。pose：'stop'｜'forward'｜'done'
     raiseHand(pose) { hand = { pose, left: RAISE_HOLD, amount: hand.pose ? hand.amount : 0 }; },
     get hand() { return { pose: hand.pose, amount: hand.amount, onLever: leverHand.visible }; },
-    // 合図の左手を進める（文の板が出ている間も動かす）。上げている間は、レバーの手を消す。「少し前へ」は手招き
+    // 合図の左手を進める。上げている間は、レバーの手を消す。「少し前へ」は手招き
     stepHand(dt) {
       handClock += dt;
       hand = raiseStep(hand, dt);
@@ -567,14 +378,13 @@ export function createVrScene(canvas, assets) {
       return { x: tip.x, y: tip.y, z: tip.z, pivotZ: pivot.z };
     },
 
-    setTruck({ x, wheelDeg, sideBrake }) {
+    setTruck({ x, wheelDeg }) {
       truckX = x;
       truck.root.position.set(x, rideHeight(x), 0);
       contact.position.set(x, rideHeight(x) + 0.026, 0);
       sun.position.set(x + 6, 12, 9);
       sun.target.position.set(x, 0, 0);
       for (const w of Object.values(truck.wheels)) w.rotation.z = -wheelDeg * DEG;
-      truck.sideBrakeLamp.visible = !!sideBrake;
     },
 
     setMud(id, amount) {
@@ -596,11 +406,6 @@ export function createVrScene(canvas, assets) {
     senpai,
     setRoadMud(on) { roadMud.visible = on; },
 
-    setStopLine(x) {
-      stopLine.visible = x !== null;
-      if (x !== null) stopLine.position.x = x;
-    },
-
     setFloorLayer(cells) {
       paintFloor(floorLayer.userData.pixels, cells);
       floorLayer.material.map.needsUpdate = true;
@@ -608,15 +413,6 @@ export function createVrScene(canvas, assets) {
 
 
     pose(who, name) { poses[who] = name; },
-
-    // 吹き出しを ms ミリ秒だけ出す。who：driver（運転席の上）／guard（誘導員の上）
-    bubble(who, text, ms) {
-      const label = makeLabel(text, { bg: '#ffffff', fg: '#14254a', height: 0.42 });
-      label.material.depthTest = false; label.renderOrder = 9;
-      if (who === 'driver') { label.position.set(2.75, 3.5, 0); truck.root.add(label); }
-      else { label.position.copy(guard.root.position).setY(2.45); scene.add(label); }
-      bubbles.push({ label, left: ms / 1000 });
-    },
 
     // 水の当たりを調べる。origin から dir へ、ガンの段階 level で水を出したとき。
     // 戻り：{ target, dist, jet, ids（当たった泥の区画）, floor（床に当たった位置。現場の x と z）}
@@ -657,63 +453,6 @@ export function createVrScene(canvas, assets) {
     hideJet() { water.hide(); },
     water2,
 
-    // 目の前に板を出す（頭の向いている先 1.5m、目の少し下）
-    openModal(spec) {
-      modal.set(spec);
-      this.placeModal();
-      modal.mesh.visible = true;
-    },
-    // 文の板が、頭の向きからどれだけ外れているか（度）と、頭からの距離（m）
-    modalOff() {
-      camera.getWorldPosition(v1);
-      camera.getWorldDirection(v2);
-      const dx = modal.mesh.position.x - v1.x; const dz = modal.mesh.position.z - v1.z;
-      const a = Math.atan2(dx, dz) - Math.atan2(v2.x, v2.z);
-      return { offDeg: ((a * 180 / Math.PI + 540) % 360) - 180, dist: Math.hypot(dx, dz) / modal.mesh.scale.x };
-    },
-    placeModal() {
-      camera.getWorldPosition(v1);
-      camera.getWorldDirection(v2);
-      v2.y = 0;
-      if (v2.lengthSq() < 1e-6) v2.set(0, 0, -1);
-      v2.normalize();
-      modal.mesh.position.copy(v1).addScaledVector(v2, 1.5);
-      modal.mesh.position.y = Math.max(1.0, v1.y - 0.1);
-      modal.mesh.lookAt(v1.x, modal.mesh.position.y, v1.z);
-      // 車体や仮囲いが近いときは、その手前へ寄せて、同じ割合で小さくする（見た目の大きさは同じ）
-      modal.mesh.scale.setScalar(1); modal.mesh.updateMatrixWorld(true);
-      const pts = []; for (const x of [-0.66, 0, 0.66]) for (const y of [-0.48, 0.48]) pts.push(modal.mesh.localToWorld(new THREE.Vector3(x, y, 0)));
-      const k = clearRatio(v1, pts, truckX);
-      if (k < 1) { modal.mesh.position.sub(v1).multiplyScalar(k).add(v1); modal.mesh.scale.setScalar(k); }
-    },
-    closeModal() { modal.mesh.visible = false; modal.hover(null); },
-
-    // origin から dir へ指したとき、板のどのボタンに当たるか。戻り：{ panel, id, point, distance } か null
-    pointAt(origin, dir) {
-      raycaster.set(origin, dir);
-      raycaster.far = 4;
-      const list = [board.mesh, modal.mesh].filter((m) => m.visible && m.parent && boardVisible(m));
-      const h = raycaster.intersectObjects(list, false)[0];
-      if (!h) return null;
-      // 左手の板は、近く（1.5m以内）から指したときだけ。洗っている水の線が、たまたま板を横切っても止めない
-      if (h.object === board.mesh && h.distance > 1.5) return null;
-      const panel = panels[h.object.userData.panel];
-      return { panel: panel.name, id: panel.hitAt(h.uv), point: h.point, distance: h.distance };
-    },
-
-    // 指している所の点と線。from が null なら線は出さない（パソコンで試すとき）
-    setPointer(point, from) {
-      dot.visible = !!point;
-      laser.visible = !!(point && from);
-      if (!point) return;
-      dot.position.copy(point);
-      if (from) {
-        laser.geometry.attributes.position.setXYZ(0, from.x, from.y, from.z);
-        laser.geometry.attributes.position.setXYZ(1, point.x, point.y, point.z);
-        laser.geometry.attributes.position.needsUpdate = true;
-      }
-    },
-
     update(dt) {
       clock += dt;
       // 誘導員の腕、運転手の腕
@@ -741,25 +480,9 @@ export function createVrScene(canvas, assets) {
       const drv = truck.driver.userData;
       drv.arm.rotation.z = (drv.armRest + (drv.armRaise - drv.armRest) * armNow.driver) * DEG;
 
-      for (let i = bubbles.length - 1; i >= 0; i--) {
-        bubbles[i].left -= dt;
-        if (bubbles[i].left <= 0) {
-          const { label } = bubbles[i];
-          label.parent?.remove(label);
-          label.material.map.dispose(); label.material.dispose();
-          bubbles.splice(i, 1);
-        }
-      }
-
       water.update(dt); water2.update(dt);
     },
   };
-
-  // 板が、置き場所ごと見えているか（左手のコントローラーが無いときは、板も出さない）
-  function boardVisible(mesh) {
-    for (let o = mesh; o; o = o.parent) if (!o.visible) return false;
-    return true;
-  }
 
   api.GUN_LENGTH = GUN_LENGTH;
   api.EYE = EYE;

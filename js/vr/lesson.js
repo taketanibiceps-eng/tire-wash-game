@@ -3,6 +3,8 @@
 // 文字や印は出さない。立つ所も、間違いも、先輩の声と身ぶりだけで伝える（2026-12-25 の指示）。
 // できないままでも止まらない：先輩が代わりにやるか、「それぐらいでいい」と言って先へ進む（VRは、正しくないと進めない作りにしない）。
 
+import { standable } from './stand.js';
+
 const CLEAN = 0.08;        // 洗い残しがこれ以下なら「きれいになった」
 const GAP = 0.3;           // せりふとせりふの間（秒）
 const moved = (c, p) => p && p.state === 'moving' && c.state === 'short';
@@ -96,6 +98,15 @@ export const mayStay = (p) => p.x > -0.5 && p.z >= ROADSIDE;
 // 先輩の立つ所。合図の所では、本人の左ななめ前（車をかくさない）。洗う所では、真ん中のタイヤの横。show：車を見たままでも手が目に入る、車寄りの前。corner：本番の間、見ている所
 export function spots(tx, signalAt = stands(tx).signal) {
   return { signal: { x: signalAt.x - 1.5, z: signalAt.z + 0.5 }, show: { x: signalAt.x - 1.9, z: signalAt.z - 0.3 }, wash: { x: tx - 0.4, z: 2.8 }, corner: { x: 8.7, z: 5.5 } };
+}
+// 講評のとき、先輩の来る所：本人の向いている先（少し横）の gap m。仮囲いや機械で立てないときは、近い向きから順に試す
+export function beside(me, dir, gap = 1.6) {
+  const a0 = Math.atan2(dir.z, dir.x); let p = null;
+  for (const deg of [20, -20, 50, -50, 80, -80, 110, -110, 140, -140, 180]) {
+    const a = a0 + (deg * Math.PI) / 180; p = { x: me.x + Math.cos(a) * gap, z: me.z + Math.sin(a) * gap };
+    if (standable(p.x, p.z)) return p;
+  }
+  return p;
 }
 
 export function createLesson() {

@@ -50,6 +50,9 @@ function blocked(x, z, tx) {
   return false;
 }
 
+// 人が立てる所か（歩ける範囲の中で、機械に重ならない。車がいないとき）
+export const standable = (x, z) => x >= AREA.x0 && x <= AREA.x1 && z >= AREA.z0 && z <= AREA.z1 && !blocked(x, z, null);
+
 // from から to へ歩く。通れない所へは入らない（横と前後を別々に試すので、壁に沿って進める）。
 // tx：車の位置。車がいないときは null
 export function step(from, to, tx) {
@@ -62,22 +65,8 @@ export function step(from, to, tx) {
   return { x, z };
 }
 
-// 目から板の角（points）まで見通せるか。車体か奥の仮囲いに当たるときは、その手前までの割合（0.3〜1）。
-// 板を、この割合だけ目に近づけて同じ割合で小さくすると、見た目の大きさは変わらず、めり込まない
-const FENCE_Z = -6.5; const CAB_TOP = 3.2;
-export function clearRatio(eye, points, truckX) {
-  const box = [[truckX - TRUCK_BOX.rear, truckX + TRUCK_BOX.front, 'x'], [0.2, CAB_TOP, 'y'], [-TRUCK_BOX.half, TRUCK_BOX.half, 'z']];
-  let best = 1;
-  for (const p of points) {
-    let t0 = 0; let t1 = 1; let ok = true;
-    for (const [lo, hi, k] of box) {
-      const d = p[k] - eye[k];
-      if (Math.abs(d) < 1e-9) { if (eye[k] < lo || eye[k] > hi) ok = false; continue; }
-      const a = (lo - eye[k]) / d; const b = (hi - eye[k]) / d;
-      t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
-    }
-    if (ok && t0 <= t1 && t0 > 0) best = Math.min(best, t0 * 0.9);
-    if (p.z < FENCE_Z) best = Math.min(best, ((FENCE_Z - eye.z) / (p.z - eye.z)) * 0.9);
-  }
-  return Math.max(0.3, best);
+// 立ち位置を戻したあと、スティックを倒したままだと、すぐまた危ない所へ入ってしまう（1回の間違いが2回になる）。いちど離すまで歩かせない
+export function createWalkGate() {
+  let shut = false;
+  return { shut() { shut = true; }, open(pushing) { if (!pushing) shut = false; return pushing && !shut; } };
 }

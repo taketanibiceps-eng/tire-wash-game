@@ -1,27 +1,11 @@
-// パソコンで試すときの、キーの決まり。画面を持たない。
-// 板のボタンと同じことを、キーでもできるようにする（板で押せないときは、キーでも押せない）。
+// パソコンで試すとき（作る人用）の、キーの決まり。画面を持たない。遊び方の案内は出さない。
 
-export const MODAL_GUARD_MS = 500; // 文の板は、出てからこれだけの間は閉じない
+const SIGNAL_STATES = ['incoming', 'stopping', 'wash1', 'moving', 'short', 'wash2', 'ack', 'exit'];
+const SIGNAL = { KeyZ: 'signal:stop', KeyX: 'signal:forward', KeyC: 'signal:done' };
 
-const KEY = { KeyZ: 'signal:stop', KeyX: 'signal:forward', KeyC: 'signal:done', KeyH: 'help', KeyF: 'finish' };
-const CONFIRM = ['Enter', 'NumpadEnter', 'Space'];
-
-const buttons = (spec) => (spec && spec.buttonRows ? spec.buttonRows.flat() : []);
-
-// 合図の板を出すか。パソコンでは出さない（画面をふさぐ。合図はキーで足りる）。
-// VRでも出さない（2026-12-09 実機で「不要・見えにくい」。合図は左手の動き、案内は目の前の一言で足りる）
-export function boardShown(mode, hasLeftHand) { return false; } // eslint-disable-line no-unused-vars
-
-// 押したキーが、どの板のどのボタンにあたるか。あたらなければ null
-// board：左手の板の中身、modal：目の前の文の板の中身（出ていなければ無し）、modalAgeMs：文の板が出てからの時間
-export function keyTarget(code, { board = null, modal = null, modalAgeMs = Infinity } = {}) {
-  if (modal) {
-    if (!CONFIRM.includes(code) || modalAgeMs < MODAL_GUARD_MS) return null;
-    const b = buttons(modal)[0];
-    return b ? { panel: 'modal', id: b.id } : null;
-  }
-  const id = KEY[code];
-  if (!id) return null;
-  const b = buttons(board).find((x) => x.id === id);
-  return b && !b.disabled ? { panel: 'board', id } : null;
+// その場面で、押したキーがどの合図にあたるか。あたらなければ null
+export function keyTarget(code, state) {
+  if (SIGNAL[code]) return SIGNAL_STATES.includes(state) ? SIGNAL[code] : null;
+  if (code === 'KeyF') return state === 'floor' ? 'finish' : null;
+  return ['Enter', 'NumpadEnter'].includes(code) && state === 'result' ? 'retry' : null;
 }

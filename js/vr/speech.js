@@ -1,7 +1,14 @@
 // 先輩の声を鳴らす。voice/<名前>.mp3 を読み、先輩の口の所から聞こえるように置く。
-// 声が読めない・鳴らせない機器でも、読む長さのぶんだけ「話し中」として進む（文は目の前に出る）。
+// 声が読めない・鳴らせない機器でも、読む長さのぶんだけ「話し中」として進む。
 
 const SEC_PER_CHAR = 0.15;
+
+// 声の出る所。遠くにいるときも聞こえるように（大声で言っているつもり）、同じ向きの max m の所に寄せる
+export function near(from, head, max = 4) {
+  const dx = from.x - head.x; const dy = from.y - head.y; const dz = from.z - head.z;
+  const k = Math.min(1, max / Math.max(1e-6, Math.hypot(dx, dy, dz)));
+  return k === 1 ? { x: from.x, y: from.y, z: from.z } : { x: head.x + dx * k, y: head.y + dy * k, z: head.z + dz * k };
+}
 
 // 声の大きさ（0〜1）を、1秒に hz 回ぶん
 export function envelope(samples, rate, hz = 30) {
@@ -64,7 +71,7 @@ export function createVoice({ clock = () => performance.now() / 1000, base = './
     place(from, head) {
       if (!ctx) return;
       const set = (o, names, v) => { if (o[names[0]]) names.forEach((n, i) => { o[n].value = v[i]; }); };
-      set(panner, ['positionX', 'positionY', 'positionZ'], [from.x, from.y, from.z]);
+      const p = near(from, head.pos); set(panner, ['positionX', 'positionY', 'positionZ'], [p.x, p.y, p.z]);
       const l = ctx.listener;
       if (l.positionX) {
         set(l, ['positionX', 'positionY', 'positionZ'], [head.pos.x, head.pos.y, head.pos.z]);
