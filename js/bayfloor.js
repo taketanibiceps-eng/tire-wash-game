@@ -60,6 +60,8 @@ export function createBayFloor({ sides = 1, amount: rich = 1, spread = 1 } = {})
     drain(dt) { const k = Math.exp(-0.7 * dt); for (let i = 0; i < cells.length; i++) cells[i] = cells[i] * k < 0.02 ? 0 : cells[i] * k; },
     reset() { floor.reset(); for (const key of Object.keys(fallen)) delete fallen[key]; },
     remaining: () => cells.reduce((n, a) => n + (a >= DIRTY ? 1 : 0), 0),
+    // 横の範囲 x0〜x1（現場の位置）に残っている泥の量
+    dirtIn: (x0, x1) => cells.reduce((s, a, i) => { const x = g.x0 + ((i % g.cols) + 0.5) * cellW; return a >= DIRTY && x >= x0 && x < x1 ? s + a : s; }, 0),
     // 床の洗い残し（0〜1）。タイヤの泥を全部落として、床を流さないときが 1
     leftover: () => Math.min(1, cells.reduce((s, a) => s + (a >= DIRTY ? a : 0), 0) / all),
   };

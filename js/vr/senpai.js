@@ -1,7 +1,7 @@
 // 練習で横につく先輩の、形と動き（歩く・話す・合図の見本・ガンで洗う見本）。どう動くかの決まりは senpaiwalk.js、何をするかは lesson.js。
 // 形は blender/senpai.py、骨組みは senpairig.js。体の座標：+Z が正面、+X が本人の左、+Y が上
 import * as THREE from '../../vendor/three.module.min.js';
-import { walkStep, turnTo, elbow, legPose, legReach } from './senpaiwalk.js';
+import { WALK, walkStep, turnTo, elbow, legPose, legReach } from './senpaiwalk.js';
 import { rigSenpai, rest, frame } from './senpairig.js';
 import { headStep, sway } from './idle.js';
 import { leverDeg } from './lever.js';
@@ -114,7 +114,7 @@ export function createSenpai({ model, gunParts, water }) {
       }
       const bend = 0.17 * crouch + 0.045 * walk + s.lean * still;          // 前かがみ
       P.Spine.rotation.x = bend * 0.55; P.Chest.rotation.x = bend * 0.45 + 0.008 * Math.sin(clock * 1.55);
-      P.Spine.rotation.y = 0.06 * Math.sin((p.walked / 1.25) * Math.PI * 2) * walk; P.ClavL.rotation.z = 0.30 * Math.max(0, lift);
+      P.Spine.rotation.y = 0.06 * Math.sin((p.walked / WALK.stride) * Math.PI * 2) * walk; P.ClavL.rotation.z = 0.30 * Math.max(0, lift);
       root.updateMatrixWorld(true);
 
       // 顔：話すときは相手、洗うときは洗う所、合図のときは運転手を見る
@@ -143,7 +143,7 @@ export function createSenpai({ model, gunParts, water }) {
       // 左手：下げる・レバーを握る・挙げる・手招き
       const want = pose === 'raise' || pose === 'wave' ? 1 : 0;
       lift += (want - lift) * k;
-      b.copy(REST_L); b.z += 0.13 * Math.sin((p.walked / 1.25) * Math.PI * 2 + Math.PI) * walk;
+      b.copy(REST_L); b.z += 0.13 * Math.sin((p.walked / WALK.stride) * Math.PI * 2 + Math.PI) * walk;
       if (talk > 0 && !want && pose !== 'point' && !spray && !p.moving) { b.y += 0.10 + 0.03 * Math.sin(clock * 2.3); b.z += 0.12 + 0.03 * Math.sin(clock * 1.7); }
       if (pose === 'raise') b.set(0.27, SHOULDER + 0.50, 0.09);
       if (pose === 'wave') { const w = Math.sin(clock * 6.5); b.set(0.27, SHOULDER + 0.40 - 0.07 * w, 0.24 + 0.13 * w); }

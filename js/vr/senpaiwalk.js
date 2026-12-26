@@ -3,8 +3,9 @@
 import { AXLE_X, WHEEL_RADIUS } from '../truck.js';
 import { sectorCenterDeg } from '../mud.js';
 
-export const WALK = { speed: 1.35, gap: 1.0, stride: 1.25, turn: 7 };   // 歩く速さ・洗う係から離れる距離・2歩の長さ・向きを変える速さ
+export const WALK = { speed: 1.9, gap: 1.0, stride: 1.55, turn: 7 };   // 歩く速さ・洗う係から離れる距離・2歩の長さ・向きを変える速さ
 const DEG = Math.PI / 180;
+const HIP = 0.48;          // ももの振り（ラジアン）。2歩の長さ stride と合わせる（合わないと、足がすべって見える）
 
 // 先輩の関節の位置（m。腕を少し開いて立った形）。blender/senpai.py で作った形と同じ数字（tests/vr_senpai.test.js が見る）
 export const REST = {
@@ -79,7 +80,7 @@ export function elbow(s, t, a, b, pole) {
 export function legPose(walked, amount) {
   const f = (walked / WALK.stride) * Math.PI * 2; const s = Math.sin(f); const c = Math.cos(f);
   const knee = (sn, cs) => (0.10 + 0.75 * Math.max(0, cs) ** 1.5 * (sn < 0.75 ? 1 : 0.6)) * amount;
-  return { hipL: 0.42 * s * amount, hipR: -0.42 * s * amount, kneeL: knee(s, c), kneeR: knee(-s, -c), bob: -0.018 * Math.abs(s) * amount };
+  return { hipL: HIP * s * amount, hipR: -HIP * s * amount, kneeL: knee(s, c), kneeR: knee(-s, -c), bob: -0.018 * Math.abs(s) * amount };
 }
 
 // 足を前後に開いて腰を落とす：足首を、真下から前へ dz・上へ drop の所に置く。a：ももの長さ、b：すねの長さ
@@ -106,4 +107,10 @@ export function nextZone(mud, wheel, tx) {
     pos.x += Math.cos(a) * 0.44; pos.y += Math.sin(a) * 0.44;
   }
   return { id: z.id, pos };
+}
+
+// 床を流す見本：t 秒たったときに水を当てる所。左右に振りながら、手前から排水溝（+z）へ押していく。x：先輩の立つ所
+const SWEEP = { sec: 9, side: 0.9, swing: 2.4, from: 0.1, to: 2.1 };
+export function floorAim(t, x) {
+  return { x: x + SWEEP.side * Math.sin(t * SWEEP.swing), y: 0.09, z: SWEEP.from + (SWEEP.to - SWEEP.from) * ((t % SWEEP.sec) / SWEEP.sec) };
 }

@@ -4,7 +4,7 @@
 // できないままでも止まらない：先輩が代わりにやるか、「それぐらいでいい」と言って先へ進む（VRは、正しくないと進めない作りにしない）。
 
 const CLEAN = 0.08;        // 洗い残しがこれ以下なら「きれいになった」
-const GAP = 0.3;           // せりふとせりふの間（秒）
+const GAP = 0.2;           // せりふとせりふの間（秒）
 const moved = (c, p) => p && p.state === 'moving' && c.state === 'short';
 
 // script：先輩の話と実演。say せりふ／act 先輩の動き（言い終わるまで続ける）／spot 先輩の行き先／stand 本人に来てほしい所／do 車など／
@@ -76,26 +76,39 @@ export const STEPS = [
     ],
     try: { signals: ['signal:done'], done: (c) => ['ack', 'exit', 'lesson'].includes(c.state), praise: 'doneGood', hint: [14, 'done3'] },
   },
-  { id: 'leave', spot: 'signal', script: [{ say: 'leave2', do: 'drain', until: (c) => c.state === 'lesson', limit: 40 }] },
-  { id: 'go', spot: 'signal', script: [{ say: 'go1' }, { say: 'go2' }, { say: 'go3' }] },
+  { id: 'leave', spot: 'signal', script: [{ say: 'leave1', until: (c) => c.state === 'lesson', limit: 40 }] },
+  // 床：ダンプが出てから洗い場に入り、先輩が真ん中のタイヤの下を流して見せ、本人が前のタイヤの下を流す
+  {
+    id: 'floor', spot: 'floor', stand: 'floor',
+    script: [
+      { say: 'floorCome', until: (c) => c.at === 'floor', limit: 60, nag: [10, 'floorHint'] },
+      { say: 'floorShow', act: 'floor' }, { say: 'floor2', act: 'floor', until: (c) => c.floorRear <= 0.05, limit: 20 }, { say: 'floorTry' },
+    ],
+    try: { done: (c) => c.floorFront <= 0.1, praise: 'floorGood', hint: [14, 'floorPush'], enough: [60, 'washEnough'] },
+  },
+  { id: 'end', spot: 'floor', script: [{ say: 'floorEnd', act: 'raise', do: 'drain' }] },
+  { id: 'go', spot: 'floor', script: [{ say: 'go1' }, { say: 'go2' }, { say: 'go3' }] },
 ];
 
 // 本人に来てほしい所。tx：車の位置
 export function stands(tx) {
-  return { wash: { x: tx + 2.5, z: 2.7 }, signal: { x: Math.min(tx + 5.5, 8), z: 3.7 } };
+  return { wash: { x: tx + 2.5, z: 2.7 }, signal: { x: Math.min(tx + 5.5, 8), z: 3.7 }, floor: { x: tx + 2.1, z: -1.0 } };
 }
+// 床を流す分担（横の範囲）：先輩は真ん中のタイヤの下、本人は前のタイヤの下
+export const floorSides = (tx) => [[-99, tx + 0.3], [tx + 0.3, 99]];
 const ROADSIDE = 2.6;      // これより車の通り道に近い所は、合図の所とみなさない（m）
-// p に立っている本人は、どちらの所に来ているか。印を出さないので、「先輩の隣」とみなす範囲を広めにとる。seen：運転手から見えるか
-export function standAt(tx, p, seen) {
+// p に立っている本人は、どちらの所に来ているか。印を出さないので、「先輩の隣」とみなす範囲を広めにとる。seen：運転手から見えるか、gone：車が出たあとか
+export function standAt(tx, p, seen, gone = false) {
   const m = stands(tx); const d = (q) => Math.hypot(p.x - q.x, p.z - q.z);
+  if (gone) return d(m.floor) < 2.2 && p.z < 0.3 ? 'floor' : null;
   if (d(m.wash) < 1.7 && p.x < tx + 3.6) return 'wash';
   return seen && p.z >= ROADSIDE && d(m.signal) < 2.2 ? 'signal' : null;
 }
 // 練習から本番に入るとき、そのままそこに立っていてよいか（だめなら、はじめの位置に置き直す）
 export const mayStay = (p) => p.x > -0.5 && p.z >= ROADSIDE;
-// 先輩の立つ所。合図の所では、本人の左ななめ前（車をかくさない）。洗う所では、真ん中のタイヤの横。show：車を見たままでも手が目に入る、車寄りの前
+// 先輩の立つ所。合図の所では、本人の左ななめ前（車をかくさない）。洗う所では、真ん中のタイヤの横。show：車を見たままでも手が目に入る、車寄りの前。floor：車が出たあとの洗い場の中、排水溝の反対側
 export function spots(tx, signalAt = stands(tx).signal) {
-  return { signal: { x: signalAt.x - 1.5, z: signalAt.z + 0.5 }, show: { x: signalAt.x - 1.9, z: signalAt.z - 0.3 }, wash: { x: tx - 0.4, z: 2.8 } };
+  return { signal: { x: signalAt.x - 1.5, z: signalAt.z + 0.5 }, show: { x: signalAt.x - 1.9, z: signalAt.z - 0.3 }, wash: { x: tx - 0.4, z: 2.8 }, floor: { x: tx - 1.4, z: -0.9 } };
 }
 export function createLesson() {
   let at = -1;             // STEPS の番号
@@ -171,7 +184,7 @@ export function createLesson() {
       const r = out; out = [];
       return r;
     },
-    // c：{ speaking 先輩が話し中, state 進行の場面, x 車の位置, deg 前へ出した量, speed 車の速さ, at いる所, hidden 挙げた手が運転手から見えない, wide・jet その段で水を出している, front・rear 洗い残し }
+    // c：{ speaking 先輩が話し中, state 進行の場面, x 車の位置, deg 前へ出した量, speed 車の速さ, at いる所, hidden 挙げた手が運転手から見えない, wide・jet その段で水を出している, front・rear タイヤの洗い残し, floorFront・floorRear 床の洗い残し（本人の側・先輩の側。流す前が 1） }
     step(dt, c) {
       if (phase === 'off') return [];
       out = [];
