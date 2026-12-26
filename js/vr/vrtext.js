@@ -23,6 +23,7 @@ const HIDDEN = { act: '運転手から見えない所で合図した', fix: '車
 export const UNSAFE = {
   approachEarly: { act: 'ダンプが止まる前に近づいた', fix: 'サイドブレーキを引いてから近づく' },
   nearMoving: { act: '動いているダンプに近づいた', fix: 'ダンプが止まるまで、離れて待つ' },
+  onLine: { act: 'ダンプの走行線上に立った', fix: '走行線の外へ出て、横で待つ' },
   front: { act: 'ダンプの前を横切ろうとした', fix: '反対側へは、必ずダンプの後ろを回る' },
   unseen: HIDDEN,          // 合図を出した（パソコン）
   hidden: HIDDEN,          // 左手を挙げた（VR）
@@ -38,6 +39,7 @@ export const NOTE_TEXT = {
   wrongSignal_incoming: 'ちがう合図を出した。ダンプが入ってきたら、まず「止まれ」',
   alreadyStopped: '止まっているダンプに「止まれ」を出した',
   wrongSignal_moving: 'ダンプが動いている間に「洗浄完了」を出した。先に止める',
+  onLine: 'ダンプの走行線上に立った。運転手が気づかずに、ひかれるおそれがある',
   front: 'ダンプの前を横切ろうとした。反対側へは、後ろを回る',
   hidden: '運転手から見えない所で左手を挙げた。車から離れて、運転席より前で挙げる',
 };

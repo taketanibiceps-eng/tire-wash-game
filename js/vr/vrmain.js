@@ -12,7 +12,7 @@ import { createVrFlow } from './vrflow.js';
 import { createVrScene } from './vrscene.js';
 import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
-import { createWalkGate, inDanger, seenByDriver, seenForStop, step, SPAWN } from './stand.js';
+import { createWalkGate, inDanger, onLine, seenByDriver, seenForStop, step, SPAWN } from './stand.js';
 import { hoseGuard, hoseRule, inFront, createWarner } from './hoserule.js';
 import { ENTRY_HOW, UNSAFE, errorText, resultText } from './vrtext.js';
 import { keyTarget } from './keys.js';
@@ -141,7 +141,7 @@ async function boot() {
     if (effect.startsWith('mistake:')) {
       const code = effect.slice(8);
       unsafe(code);
-      if (practice.active) { if (code === 'nearMoving' || code === 'approachEarly') practice.danger(); return; }
+      if (practice.active) { if (['nearMoving', 'approachEarly', 'onLine'].includes(code)) practice.danger(code === 'onLine' ? 'line' : 'danger'); return; }
       sound.play('mistake'); note(code);
       if (code === 'noStop') { looking = true; await new Promise((resolve) => { setTimeout(resolve, MUD_LOOK_MS); }); looking = false; }
       return;
@@ -420,9 +420,12 @@ async function boot() {
       }
       sides.setRotation(truck.wheelDeg);
 
-      // 動いている車に近づいたら間違い
+      // 走行線上に立ったら・動いている車に近づいたら、間違い
       const h = head();
-      if (!busy && !truck.sideBrake && LIVE_STATES.includes(flow.state) && inDanger(h.pos.x, h.pos.z, truck.x)) dispatch('danger');
+      if (!busy && !truck.sideBrake && LIVE_STATES.includes(flow.state)) {
+        if (onLine(h.pos.x, h.pos.z, truck.x, flow.state)) dispatch('danger:line');
+        else if (inDanger(h.pos.x, h.pos.z, truck.x)) dispatch('danger');
+      }
 
       // 水
       if (inp.trigger && flow.state !== 'intro' && flow.state !== 'result') {

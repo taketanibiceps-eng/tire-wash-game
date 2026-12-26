@@ -61,7 +61,7 @@ export function createPractice({ view, truck, sides, floor, flow, sound, dispatc
     },
     // 練習が終わった：先輩はいなくなる（目の前が暗い間に呼ばれる）
     leave() { voice.stop(); sound.duck(false); senpai.show(false); },
-    danger() { run(lesson.danger()); },
+    danger(id) { run(lesson.danger(id)); },
     // 車の前を横切ろうとした
     front() { voice.say('front', LINES.front); },
     skip() { if (lesson.active) { voice.stop(); run(lesson.skip()); } },

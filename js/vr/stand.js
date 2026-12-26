@@ -27,6 +27,13 @@ export function inPath(px, pz, tx) {
   return px > tx && ahead < PATH_M && Math.abs(pz) < PATH_HALF;
 }
 
+// ダンプの走行線上（これから通る所）に立っているか。車の前なら、離れていても走行線上
+// 前へ出している間だけは6mまで。その先は、ホースで止まる（hoserule.js の「前を横切ろうとした」）
+export function onLine(px, pz, tx, state) {
+  const ahead = px - (tx + TRUCK_BOX.front);
+  return ahead >= 0 && Math.abs(pz) < PATH_HALF && (state !== 'moving' || ahead < PATH_M);
+}
+
 // 動いている車に対して、いてはいけない所か
 export function inDanger(px, pz, tx) {
   return distToTruck(px, pz, tx) < NEAR_M || inPath(px, pz, tx);

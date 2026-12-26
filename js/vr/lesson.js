@@ -172,11 +172,12 @@ export function createLesson() {
     start() { out = []; enter(0); },
     jump(id) { out = []; enter(STEPS.findIndex((s) => s.id === id)); },
     allows(signal) { return phase === 'off' || (phase === 'try' && !!step().try.signals?.includes(signal)); },
-    danger() {
+    // id：danger 動いている車に近づいた／line 走行線上に立った
+    danger(id = 'danger') {
       if (phase === 'off') return [];
       if (step().id === 'wave') enter(at);
       quiet = 0;
-      return [{ type: 'say', id: 'danger' }];
+      return [{ type: 'say', id }];
     },
     skip() {
       if (phase === 'off') return [];

@@ -22,6 +22,8 @@ export function createVrFlow(ctx) {
   const signal = (ok) => () => (ctx.seen() ? ok() : mistake('unseen'));
   // 「洗浄完了」は、洗い残しがあっても出せる（2026-12-09）。止めない・間違いにも数えない。残した泥の分だけ、結果の点が下がる
   const leave = signal(() => to('ack', 'driver:ack'));
+  // 入ってくる車に近づいた・走行線上に立った
+  const early = (code) => (ctx.practice?.() ? mistake(code, 'player:reset') : mistake(code, 'truck:resetIncoming', 'player:reset'));
   const begin = () => to('incoming', 'truck:resetIncoming', 'player:reset');
 
   const TABLE = {
@@ -35,11 +37,13 @@ export function createVrFlow(ctx) {
       'signal:done': () => mistake('wrongSignal_incoming'),
       'truck:overrun': () => mistake('noStop', 'road:mud', 'truck:resetIncoming'),
       // 注意されている間に車が通り過ぎて「止めなかった」にもならないよう、車も入り口へ戻す（練習の間は、先輩の進め方に任せる）
-      danger: () => (ctx.practice?.() ? mistake('approachEarly', 'player:reset') : mistake('approachEarly', 'truck:resetIncoming', 'player:reset')),
+      danger: () => early('approachEarly'),
+      'danger:line': () => early('onLine'),
     },
     stopping: {
       'truck:stopped': () => to('wash1'),
       danger: () => mistake('approachEarly', 'player:reset'),
+      'danger:line': () => mistake('onLine', 'player:reset'),
     },
     // ② 止まった車を洗う。手前の面も、後ろを回って反対の面も
     wash1: {
@@ -55,6 +59,7 @@ export function createVrFlow(ctx) {
       'signal:done': () => mistake('wrongSignal_moving'),
       'truck:overrun': () => ({ ...mistake('stopLate', 'truck:resetBeforeAdvance'), state: 'wash1' }),
       danger: () => ({ ...mistake('nearMoving', 'truck:resetBeforeAdvance', 'player:reset'), state: 'wash1' }),
+      'danger:line': () => ({ ...mistake('onLine', 'truck:resetBeforeAdvance', 'player:reset'), state: 'wash1' }),
     },
     short: {
       'senpai:forward': () => to('moving', 'driver:ack', 'truck:advance'),   // 練習：先輩の見本
@@ -73,6 +78,7 @@ export function createVrFlow(ctx) {
     exit: {
       'anim:done': () => (ctx.practice?.() ? to('lesson') : to('floor', 'floor:start')),
       danger: () => mistake('nearMoving', 'player:reset'),
+      'danger:line': () => mistake('onLine', 'player:reset'),
     },
     // ⑥ 床の泥を排水溝へ流す
     floor: {
