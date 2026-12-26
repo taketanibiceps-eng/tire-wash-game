@@ -14,7 +14,7 @@ import { createRig } from './rig.js';
 import { drainPush } from './jet.js';
 import { createWalkGate, inDanger, seenByDriver, seenForStop, step, SPAWN } from './stand.js';
 import { hoseGuard, hoseRule, inFront, createWarner } from './hoserule.js';
-import { ENTRY_HOW, errorText, resultText } from './vrtext.js';
+import { ENTRY_HOW, UNSAFE, errorText, resultText } from './vrtext.js';
 import { keyTarget } from './keys.js';
 import { signalHand, signalAllowed } from './signalhand.js';
 import { inRaiseZone, createGesture, gestureSignal, gestureActive } from './gesture.js';
@@ -40,7 +40,7 @@ const LIVE_STATES = ['incoming', 'stopping', 'moving', 'exit']; // 車が動く�
 const JUMP = ['player:reset', 'truck:resetIncoming', 'truck:resetBeforeAdvance'];   // 景色が急に変わる動き。目の前を一瞬暗くして、その間に行う
 const MUD_LOOK_MS = 2500;       // 止めなかったとき、道路の泥を見せておく時間
 const RESULT_WAIT_MS = 2500;    // 終わってから、VRを閉じるまで（結果の音を聞く間）
-const HIDDEN_SEC = 0.8;         // 見えない所で手を挙げて、これだけたったら「気を付ける所」に書く
+const HIDDEN_SEC = 0.8;         // 見えない所で手を挙げて、これだけたったら、不安全行動の表示を出して、結果にも書く
 const DARK_SEC = 0.25;          // 暗くする・明るくするのにかける時間（秒）
 
 async function boot() {
@@ -64,7 +64,7 @@ async function boot() {
   const walk = createWalkGate();
   let busy = false;            // 合図のあとの動きの間は、次の合図を受けない
   let looking = false;         // 止めなかったあと、道路の泥を見せている間（時間に数えない）
-  let notes = {};              // 気を付ける所と、その回数（終わったあと、入口のページに出す）
+  let notes = {};              // 間違えた内容と、その回数（終わったあと、入口のページに出す）
   let hiddenSec = 0;           // VR：見えない所で手を挙げている時間
   let floorDone = false;
   let exitWaiter = null;
@@ -102,7 +102,8 @@ async function boot() {
     practice: () => practice.active,
   });
   // 先輩：本番の前の練習だけ、横について教える
-  const practice = createPractice({ view, truck, sides, floor, flow, sound, dispatch: (e) => dispatch(e) });
+  const unsafe = (id) => { if (UNSAFE[id]) view.showUnsafe(id, UNSAFE[id]); };      // 不安全行動なら、目の前に表示を出す
+  const practice = createPractice({ view, truck, sides, floor, flow, sound, dispatch: (e) => dispatch(e), unsafe });
   practice.load();
 
   const note = (id) => { notes[id] = (notes[id] || 0) + 1; };
@@ -139,6 +140,7 @@ async function boot() {
     }
     if (effect.startsWith('mistake:')) {
       const code = effect.slice(8);
+      unsafe(code);
       if (practice.active) { if (code === 'nearMoving' || code === 'approachEarly') practice.danger(); return; }
       sound.play('mistake'); note(code);
       if (code === 'noStop') { looking = true; await new Promise((resolve) => { setTimeout(resolve, MUD_LOOK_MS); }); looking = false; }
@@ -343,7 +345,7 @@ async function boot() {
     view.setLever(level);
 
     const hidden = document.hidden && !rig.vr;
-    stepShade(rawDt);
+    stepShade(rawDt); view.stepUnsafe(rawDt);
     const paused = hidden || dark.to === 1 || rig.mode === 'none';
     let unseen = false;      // 運転手から見えない所で、手を挙げている
 
@@ -371,7 +373,7 @@ async function boot() {
       }
       // 見えない所で挙げた手は、伝わらない（車も運転手も動かない）。終わったあとに知らせる
       const was = hiddenSec; hiddenSec = unseen && !teach ? hiddenSec + dt : 0;
-      if (was < HIDDEN_SEC && hiddenSec >= HIDDEN_SEC) note('hidden');
+      if (was < HIDDEN_SEC && hiddenSec >= HIDDEN_SEC) { note('hidden'); unsafe('hidden'); }
       view.setHandOff(raised);
     } else view.setHandOff(false);
     spraying = false;
@@ -401,7 +403,7 @@ async function boot() {
       {
         const p = head().pos; const rule = hoseRule(flow.state, truck.sideBrake);
         if (rule && inFront(p, truck.x, rule)) blocked = 'front';
-        if (warner.step({ why: rule ? blocked : null, x: p.x, z: p.z })) { if (practice.active) practice.front(); else { sound.play('mistake'); note('front'); } }
+        if (warner.step({ why: rule ? blocked : null, x: p.x, z: p.z })) { unsafe('front'); if (practice.active) practice.front(); else { sound.play('mistake'); note('front'); } }
       }
 
       for (const ev of truck.update(dt)) {

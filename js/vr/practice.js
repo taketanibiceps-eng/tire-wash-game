@@ -18,7 +18,7 @@ export function reachLeft(mud, wheel) {
   return list.length ? list.reduce((s, z) => s + Math.min(1, z.amount), 0) / list.length : 0;
 }
 
-export function createPractice({ view, truck, sides, floor, flow, sound, dispatch }) {
+export function createPractice({ view, truck, sides, floor, flow, sound, dispatch, unsafe }) {
   const lesson = createLesson(); const voice = createVoice(); const { senpai } = view;
   let bayX = null;          // 車の止まっている位置（先輩と本人の立つ所のもと）
   let draining = false; let hold = 0; let odd = false; let opening = false;
@@ -32,7 +32,7 @@ export function createPractice({ view, truck, sides, floor, flow, sound, dispatc
 
   function run(acts) {
     for (const a of acts) {
-      if (a.type === 'say') { voice.say(a.id, LINES[a.id]); if (/Good$/.test(a.id)) senpai.nod(); }
+      if (a.type === 'say') { voice.say(a.id, LINES[a.id]); if (a.id === 'unseen') unsafe('unseen'); if (/Good$/.test(a.id)) senpai.nod(); }
       else if (a.id === 'drain') draining = true;
       else {
         if (a.id === 'stop' || a.id === 'halt') sound.play('whistle');

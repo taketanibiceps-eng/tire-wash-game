@@ -225,6 +225,30 @@ export function createVrScene(canvas, assets) {
     camera.add(errorSign);
   }
 
+  // 不安全行動をしたときの表示。目の前の少し下に出て、しばらくすると自分で消える（押す所は作らない）。暗くしている間も読める
+  const UNSAFE_SEC = 4;
+  const unsafeCanvas = document.createElement('canvas'); unsafeCanvas.width = 1024; unsafeCanvas.height = 384;
+  const unsafeTex = new THREE.CanvasTexture(unsafeCanvas); unsafeTex.colorSpace = THREE.SRGBColorSpace;
+  const unsafeSign = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.36), new THREE.MeshBasicMaterial({ map: unsafeTex, transparent: true, fog: false, toneMapped: false, depthTest: false }));
+  unsafeSign.name = 'unsafeSign'; unsafeSign.position.set(0, -0.17, -1.3); unsafeSign.renderOrder = 100; unsafeSign.visible = false;
+  camera.add(unsafeSign);
+  let unsafeId = null; let unsafeSec = 0;
+  function showUnsafe(id, { act, fix }) {
+    const c = unsafeCanvas.getContext('2d');
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, 1024, 384);
+    c.fillStyle = '#c8161d'; c.fillRect(0, 0, 1024, 116); c.fillRect(0, 372, 1024, 12); c.fillRect(0, 0, 12, 384); c.fillRect(1012, 0, 12, 384);
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = '#ffffff'; c.font = 'bold 76px sans-serif'; c.fillText('不安全行動', 512, 62);
+    c.fillStyle = '#111111'; c.font = 'bold 62px sans-serif'; c.fillText(act, 512, 190, 970);
+    c.fillStyle = '#14458c'; c.font = 'bold 46px sans-serif'; c.fillText(`→ ${fix}`, 512, 302, 970);
+    unsafeTex.needsUpdate = true; unsafeId = id; unsafeSec = UNSAFE_SEC; unsafeSign.visible = true;
+  }
+  function stepUnsafe(dt) {
+    if (!unsafeId) return;
+    unsafeSec -= dt; unsafeSign.material.opacity = Math.min(1, Math.max(0, unsafeSec / 0.4));
+    if (unsafeSec <= 0) { unsafeId = null; unsafeSign.visible = false; }
+  }
+
   // 立ち位置や車を戻すとき、目の前を一瞬暗くする（急に景色が飛ばないように）。0＝見える、1＝真っ暗
   const dark = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false }));
   dark.renderOrder = 99; dark.visible = false;
@@ -331,6 +355,8 @@ export function createVrScene(canvas, assets) {
     // バーの絵を、今の段（1＝直射 … 5＝拡散）の傾きにする
     setLever(level) { lever.rotation.x = leverDeg(level) * Math.PI / 180; },
     showError,
+    showUnsafe, stepUnsafe,
+    get unsafeShown() { return unsafeId; },
     get errorShown() { return !!errorSign; },
     // 目の前を暗くする（0〜1）
     setDark(k) { dark.visible = k > 0; dark.material.opacity = k; },
