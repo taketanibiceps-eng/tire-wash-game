@@ -226,21 +226,29 @@ export function createVrScene(canvas, assets) {
   }
 
   // 不安全行動をしたときの表示。目の前の少し下に出て、しばらくすると自分で消える（押す所は作らない）。暗くしている間も読める
-  const UNSAFE_SEC = 4;
-  const unsafeCanvas = document.createElement('canvas'); unsafeCanvas.width = 1024; unsafeCanvas.height = 384;
+  const UNSAFE_SEC = 7;          // 理由まで読み切れる長さ
+  const [UW, UH] = [1024, 560];
+  const unsafeCanvas = document.createElement('canvas'); unsafeCanvas.width = UW; unsafeCanvas.height = UH;
   const unsafeTex = new THREE.CanvasTexture(unsafeCanvas); unsafeTex.colorSpace = THREE.SRGBColorSpace;
-  const unsafeSign = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.36), new THREE.MeshBasicMaterial({ map: unsafeTex, transparent: true, fog: false, toneMapped: false, depthTest: false }));
+  const unsafeSign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, UH / UW), new THREE.MeshBasicMaterial({ map: unsafeTex, transparent: true, fog: false, toneMapped: false, depthTest: false }));
   unsafeSign.name = 'unsafeSign'; unsafeSign.position.set(0, -0.17, -1.3); unsafeSign.renderOrder = 100; unsafeSign.visible = false;
   camera.add(unsafeSign);
   let unsafeId = null; let unsafeSec = 0;
-  function showUnsafe(id, { act, fix }) {
+  function showUnsafe(id, { act, why, fix }) {
     const c = unsafeCanvas.getContext('2d');
-    c.fillStyle = '#ffffff'; c.fillRect(0, 0, 1024, 384);
-    c.fillStyle = '#c8161d'; c.fillRect(0, 0, 1024, 116); c.fillRect(0, 372, 1024, 12); c.fillRect(0, 0, 12, 384); c.fillRect(1012, 0, 12, 384);
+    const write = (text, y, px, color, x = UW / 2) => { c.fillStyle = color; c.font = `bold ${px}px sans-serif`; c.fillText(text, x, y, 970); };
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, UW, UH);
+    c.fillStyle = '#c8161d'; c.fillRect(0, 0, UW, 108); c.fillRect(0, UH - 12, UW, 12); c.fillRect(0, 0, 12, UH); c.fillRect(UW - 12, 0, 12, UH);
     c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillStyle = '#ffffff'; c.font = 'bold 76px sans-serif'; c.fillText('不安全行動', 512, 62);
-    c.fillStyle = '#111111'; c.font = 'bold 62px sans-serif'; c.fillText(act, 512, 190, 970);
-    c.fillStyle = '#14458c'; c.font = 'bold 46px sans-serif'; c.fillText(`→ ${fix}`, 512, 302, 970);
+    write('不安全行動', 58, 72, '#ffffff');
+    write(act, 172, 62, '#111111');
+    // 理由：薄い赤の帯に、1つ1行
+    c.fillStyle = '#fdeaea'; c.fillRect(32, 232, UW - 64, 206);
+    c.fillStyle = '#c8161d'; c.fillRect(32, 232, 130, 206); write('理由', 335, 48, '#ffffff', 97);
+    c.textAlign = 'left';
+    why.forEach((line, i) => { c.fillStyle = '#a80f16'; c.font = 'bold 44px sans-serif'; c.fillText(line, 184, 335 + (i - (why.length - 1) / 2) * 74, 796); });
+    c.textAlign = 'center';
+    write(`→ ${fix}`, 494, 46, '#14458c');
     unsafeTex.needsUpdate = true; unsafeId = id; unsafeSec = UNSAFE_SEC; unsafeSign.visible = true;
   }
   function stepUnsafe(dt) {
